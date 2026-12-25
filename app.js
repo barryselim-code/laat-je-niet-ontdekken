@@ -1274,7 +1274,7 @@ const ZOEMERS = [
 ];
 // Eigen zoemer: zelf opgenomen (max 3 s), bewaard op deze telefoon. Stilte aan het begin wordt overgeslagen
 // en het volume gelijkgetrokken, zodat hij meteen en even hard klinkt als de andere zoemers.
-const EIGEN = ZOEMERS.length, OPNAME_MAX = 3000;
+const EIGEN = ZOEMERS.length, OPNAME_MAX = 60000;  // geen echte grens; alleen een vangnet voor de opslag op de telefoon
 const zoemerNr = () => { const n = ls.get('zoemer', 0); return n === EIGEN && ls.get('zoemer.eigen') ? EIGEN : Math.min(ZOEMERS.length - 1, Math.max(0, n)); };
 let EIGEN_BUF = null, REC = null;
 async function eigenBuffer(ctx) {
@@ -1308,7 +1308,7 @@ async function startOpname() {
   const delen = [];
   mr.ondataavailable = (e) => { if (e.data?.size) delen.push(e.data); };
   mr.onstop = () => {
-    stream.getTracks().forEach((t) => t.stop()); clearTimeout(REC?.t); REC = null;
+    stream.getTracks().forEach((t) => t.stop()); clearTimeout(REC?.t); clearInterval(REC?.klok); REC = null;
     const blob = new Blob(delen, { type: mr.mimeType || type || 'audio/webm' });
     verwerkOpname(blob).then((url) => {
       if (!url) { toast('Geen geluid gehoord', 'Er is niks bewaard. Maak je geluid wat harder, dicht bij de microfoon.', 5000); render(); return; }
@@ -1318,11 +1318,12 @@ async function startOpname() {
     }).catch(() => { toast('Opname mislukt', 'Probeer het nog eens.', 4000); render(); });
   };
   mr.start();
-  REC = { mr, t: setTimeout(stopOpname, OPNAME_MAX) };
+  REC = { mr, start: Date.now(), t: setTimeout(stopOpname, OPNAME_MAX) };
+  REC.klok = setInterval(() => { const el = document.querySelector('[data-opname]'); if (el) { const sec = Math.floor((Date.now() - REC.start) / 1000); el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; } }, 250);
   render();
 }
-// Opname schoonmaken: alleen echt geluid bewaren. Stiltes (begin, eind en pauzes langer dan 0,2 s) eruit,
-// zacht geruis en galm weggedrukt (noise gate), volume gelijkgetrokken. Bewaard als korte WAV (mono 22 kHz).
+// Opname schoonmaken: stilte aan het begin en het eind eraf (pauzes in het midden blijven), volume gelijkgetrokken.
+// Niks boven het achtergrondgeruis = niks bewaren. Bewaard als WAV (mono 22 kHz).
 async function verwerkOpname(blob) {
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   try {
@@ -1335,18 +1336,14 @@ async function verwerkOpname(blob) {
     for (let i = 0; i < n; i++) { let t = 0; for (let j = i * ven; j < (i + 1) * ven; j++) t += x[j] * x[j]; rms[i] = Math.sqrt(t / ven); }
     const sorted = Array.from(rms).sort((a, b) => a - b), ruis = sorted[Math.floor(n * 0.2)] || 0, piek = sorted[n - 1] || 0;
     if (piek < 0.02 || piek < ruis * 4) return null;                       // niks boven het achtergrondgeruis
-    const drempel = Math.max(ruis * 2.5, piek * 0.15);
-    const aan = Array.from(rms, (r) => r >= drempel);
-    for (let i = 0; i < n; i++) if (aan[i]) { if (i > 0) aan[i - 1] = aan[i - 1] || 'rand'; }  // een venster aanloop
-    for (let i = n - 1; i >= 0; i--) if (aan[i] === true && i < n - 1 && !aan[i + 1]) aan[i + 1] = 'rand';  // en uitloop
-    const uit = []; let stil = 0;
-    for (let i = 0; i < n; i++) {
-      if (aan[i]) { stil = 0; for (let j = i * ven; j < (i + 1) * ven; j++) uit.push(x[j]); }
-      else if (uit.length && ++stil <= 4) for (let j = 0; j < ven; j++) uit.push(0);   // korte pauze (max 80 ms) blijft
-    }
-    while (uit.length && uit[uit.length - 1] === 0) uit.pop();
+    const drempel = Math.max(ruis * 2.5, piek * 0.08);
+    let eerste = 0, laatste = n - 1;
+    while (eerste < n && rms[eerste] < drempel) eerste++;
+    while (laatste > eerste && rms[laatste] < drempel) laatste--;
+    const van = Math.max(0, (eerste - 3) * ven), tot = Math.min(x.length, (laatste + 8) * ven);   // 60 ms aanloop, 160 ms uitloop
+    const uit = x.subarray(van, tot);
     if (uit.length < sr * 0.08) return null;
-    let max = 0; for (const v of uit) max = Math.max(max, Math.abs(v));
+    let max = 0; for (let i = 0; i < uit.length; i++) max = Math.max(max, Math.abs(uit[i]));
     const g = 0.9 / max, fade = Math.min(200, uit.length >> 2);
     const dv = new DataView(new ArrayBuffer(44 + uit.length * 2)), w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
     w(0, 'RIFF'); dv.setUint32(4, 36 + uit.length * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
@@ -1361,9 +1358,9 @@ function zoemerKeuze() {
   const zn = zoemerNr(), eigen = !!ls.get('zoemer.eigen');
   return `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}">${esc(n)}</button>`).join('')}
       ${eigen ? `<button class="zm zm-eigen ${zn === EIGEN ? 'aan' : ''}" role="radio" aria-checked="${zn === EIGEN}" data-a="zoemer-kies" data-i="${EIGEN}">${I.mic}Mijn eigen geluid</button>` : ''}</div>
-    <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-balk"><i></i></span></button>`
+    <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-tijd" data-opname="${REC.start}">0:00</span></button>`
       : `<button class="opn-knop" data-a="opname-start"><span class="opn-dot"></span><b>${eigen ? 'Opnieuw opnemen' : 'Zelf een zoemer opnemen'}</b></button>${eigen ? '<button class="opn-wis" data-a="opname-wis">Wissen</button>' : ''}`}
-      <small>Maximaal 3 seconden. Je geluid blijft op deze telefoon.</small></div>`;
+      <small>Stilte aan het begin en eind halen we eraf. Je geluid blijft op deze telefoon.</small></div>`;
 }
 // Ontgrendel het geluid bij elke tik (iPhone/Chrome spelen pas na een aanraking)
 document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) { const c = audio(); if (c && zoemerNr() === EIGEN) eigenBuffer(c).catch(() => {}); } }, { capture: true, passive: true });
