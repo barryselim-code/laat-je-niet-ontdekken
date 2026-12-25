@@ -244,6 +244,7 @@ alter table public.afgeronde_opdrachten add column if not exists punten_orig int
 alter table public.afgeronde_opdrachten add column if not exists reden text;      -- Kan niet: ontbreekt / kan_niet / beperking
 alter table public.afgeronde_opdrachten add column if not exists oordeel text;    -- host bij de onthulling: terecht / onterecht
 alter table public.afgeronde_opdrachten add column if not exists beschuldiging_id uuid;
+alter table public.spelers add column if not exists gereed boolean not null default false;   -- opstartscherm in de lobby doorlopen
 alter table public.sessies add column if not exists onthul_opdracht int not null default 0;
 alter table public.sessies add column if not exists onthul_versie int not null default 0;
 alter table geheim.missies add column if not exists beperking text[] not null default '{}';
@@ -668,8 +669,8 @@ begin
   update public.sessies set host_id = v_speler where id = s.id;
   insert into public.aanwezig values (v_speler, now());
   if s.test then
-    insert into public.spelers (sessie_id, user_id, naam, volgnr)
-    select s.id, gen_random_uuid(), n, 1 + i
+    insert into public.spelers (sessie_id, user_id, naam, volgnr, gereed)
+    select s.id, gen_random_uuid(), n, 1 + i, true
       from unnest(array['Anna','Bert','Cees']) with ordinality as t(n, i)
      where lower(n) <> lower(v_naam);
   end if;
@@ -771,6 +772,9 @@ begin
   if s.status <> 'lobby' then raise exception 'al_gestart'; end if;
   if (select count(*) from public.spelers where sessie_id = s.id and not verwijderd) < 3 then
     raise exception 'te_weinig_spelers';
+  end if;
+  if exists (select 1 from public.spelers where sessie_id = s.id and not verwijderd and not gereed) then
+    raise exception 'niet_iedereen_gereed';
   end if;
   -- ronde 2: joker-tellers per ronde op nul (ook na Nog een ronde)
   update public.spelers set punten_joker = 0, jokers_gebruikt = 0, opdracht_status = 'actief' where sessie_id = s.id;
@@ -1361,8 +1365,8 @@ begin
   r := public.maak_sessie('Testavond', v_host, p_thema, p_moeilijkheid, p_context, p_punten, p_soorten);
   v_sid := (r->>'sessie_id')::uuid;
   update public.sessies set test = true, test_eigenaar = auth.uid() where id = v_sid;
-  insert into public.spelers (sessie_id, user_id, naam, volgnr, geslacht, avatar)
-  select v_sid, gen_random_uuid(), n.naam, 1 + row_number() over (order by n.nr), n.g, (n.nr * 7) % 20
+  insert into public.spelers (sessie_id, user_id, naam, volgnr, geslacht, avatar, gereed)
+  select v_sid, gen_random_uuid(), n.naam, 1 + row_number() over (order by n.nr), n.g, (n.nr * 7) % 20, true
     from (select * from (values (1, 'Anna', 'v'), (2, 'Bert', 'm'), (3, 'Cees', 'm'), (4, 'Daan', 'm'), (5, 'Eva', 'v'),
                                 (6, 'Fleur', 'v'), (7, 'Gijs', 'm'), (8, 'Hanna', 'v'), (9, 'Joris', 'm'), (10, 'Kim', 'v')) t(nr, naam, g)
            where lower(t.naam) <> lower(v_host) order by nr limit greatest(2, least(9, coalesce(p_aantal, 3)))) n;
@@ -1378,6 +1382,15 @@ begin
   insert into public.profielen (speler_id, beperkingen)
   values (v.id, array(select distinct x from unnest(coalesce(p_beperkingen, '{}')) x where x in ('eten', 'drinken', 'reiken', 'bord')))
   on conflict (speler_id) do update set beperkingen = excluded.beperkingen;
+end $$;
+
+-- Opstartscherm in de lobby: speler heeft zijn instellingen doorlopen
+create or replace function public.zet_gereed(p_sessie uuid, p_gereed boolean default true)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.spelers;
+begin
+  v := geheim.mij(p_sessie);
+  update public.spelers set gereed = coalesce(p_gereed, true) where id = v.id;
 end $$;
 
 -- Profiel: man/vrouw en avatar. In testmodus krijgen de nepspelers er ook een.
@@ -1596,7 +1609,7 @@ begin
   foreach f in array array[
     'maak_sessie(text,text,text,text,text[],boolean,text[])', 'join_sessie(text,text,text)',
     'overname_check(uuid)', 'host_overname(uuid,boolean)', 'start_spel(uuid)', 'mijn_missie(uuid)',
-    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'kan_niet(uuid,text)', 'host_kan_niet(uuid,boolean)', 'zet_beperkingen(uuid,text[])', 'onthul_naar(uuid,integer)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
+    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'kan_niet(uuid,text)', 'host_kan_niet(uuid,boolean)', 'zet_beperkingen(uuid,text[])', 'onthul_naar(uuid,integer)', 'zet_gereed(uuid,boolean)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
     'reageer(uuid,boolean)', 'host_sluit_beschuldiging(uuid)', 'host_verwijder(uuid)', 'host_extra_joker(uuid)',
     'host_melding_weg(uuid)', 'ping(uuid)', 'beeindig_spel(uuid)', 'onthul_stap(uuid,boolean)',
     'onthulling_data(uuid)', 'naar_scorebord(uuid)', 'is_lid(uuid)',

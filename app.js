@@ -137,6 +137,7 @@ const FOUTEN = {
   al_afgerond: 'Deze betrapping is al afgerond.',
   pin_fout: 'Die pincode klopt niet.',
   geslacht_leeg: 'Kies of je een man of een vrouw bent.',
+  niet_iedereen_gereed: 'Nog niet iedereen is gereed.',
   pool_op: 'De opdrachten zijn op. Vraag de host om nieuwe opdrachten.',
   spel_loopt_niet: 'Het spel loopt nu niet.',
   geen_speler: 'Je zit niet (meer) aan deze tafel.',
@@ -166,6 +167,7 @@ async function rpc(fn, args = {}) {
 // ---------- iconen ----------
 const svg = (d, w = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
+  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
   vraag: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4"/><path d="M12 17h.01"/>'),
   terug: svg('<path d="M15 5l-7 7 7 7"/>'),
   plus: svg('<path d="M12 5v14M5 12h14"/>', 2),
@@ -220,7 +222,7 @@ function render() {
   const views = { laden: vLaden, home: vHome, nieuw: () => vNieuw(false), test: () => vNieuw(true), deelnemen: vDeelnemen, speluitleg: vSpeluitleg, profiel: vProfiel, overname: vOvernameWacht, sessie: vSessie, weg: vWeg };
   const ae = document.activeElement, focusId = ae && ae.id;
   const sel = focusId && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
-  const html = S.gesloten ? vGesloten() : (['home', 'deelnemen'].includes(S.view) && startScherm()) || (views[S.view] || vHome)();
+  const html = S.gesloten ? vGesloten() : (views[S.view] || vHome)();
   document.body.className = /class="screen licht/.test(html.slice(0, 80)) ? 'licht-bg' : /class="feest/.test(html.slice(0, 80)) ? 'feest-bg' : '';
   const test = S.view === 'sessie' && testEigenaar();
   document.body.classList.toggle('testmodus', test);
@@ -287,8 +289,7 @@ function vNieuw(test) {
       : `<div class="field"><label class="label" for="f-naam">Naam van de avond</label>
         <input class="input" id="f-naam" data-f="naam" value="${esc(f.naam)}" placeholder="Kerstavond 2026" maxlength="40" autocomplete="off"></div>`}
       <div class="field"><label class="label" for="f-host">Jouw naam aan tafel</label>
-        <input class="input" id="f-host" data-f="hostNaam" value="${esc(f.hostNaam)}" placeholder="Bijv. Barry" maxlength="20" autocomplete="given-name">
-        ${profielKiezer()}</div>
+        <input class="input" id="f-host" data-f="hostNaam" value="${esc(f.hostNaam)}" placeholder="Bijv. Barry" maxlength="20" autocomplete="given-name"></div>
       <div class="field"><span class="label">Thema</span><div class="tegels">
         <button class="tegel" data-a="set" data-k="thema" data-val="kerst" aria-pressed="${pr(f.thema === 'kerst')}">${f.thema === 'kerst' ? `<span style="color:var(--feestgoud)">${I.ster}</span>` : ''}Kerst</button>
         <button class="tegel" data-a="set" data-k="thema" data-val="algemeen" aria-pressed="${pr(f.thema === 'algemeen')}">${f.thema === 'algemeen' ? `<span style="color:var(--feestgoud)">${I.ster}</span>` : ''}Algemeen</button></div></div>
@@ -314,8 +315,7 @@ function vDeelnemen() {
           : `<button class="btn klein groen-rand" data-a="scan">${I.scan}Scan de QR-code</button>`}</div>
       <div class="field"><label class="label" for="f-sp">Je naam aan tafel</label>
         <input class="input" id="f-sp" data-f="spelerNaam" value="${esc(f.spelerNaam)}" placeholder="Bijv. Fleur" maxlength="20" autocomplete="given-name">
-        <span class="hint">Zo heet je in de lijst en bij de onthulling.</span>
-        ${profielKiezer()}</div>
+        <span class="hint">Zo heet je in de lijst en bij de onthulling. Je avatar kies je zo meteen.</span></div>
       ${S.fout ? `<p class="error" role="alert">${esc(S.fout)}</p>` : ''}
     </div>
     <div class="foot"><button class="btn rood" data-a="join" ${S.bezig ? 'disabled' : ''}>${S.bezig ? 'Bezig…' : 'Aanschuiven'}</button></div></main>`;
@@ -391,13 +391,58 @@ function vSpeluitleg() {
 function vSessie() {
   const s = S.sessie;
   if (!s) return vLaden();
-  if (s.status === 'lobby') return vLobby();
+  if (s.status === 'lobby') return ik() && !ik().gereed ? vOpstart() : vLobby();
   if (s.status === 'spel') {
     if (!heeftCeremonie()) return S.uitlegStap < 5 ? vUitleg() : vEnvelop();
     return vSpel();
   }
   if (s.status === 'onthulling') return isHost() ? vOnthullingHost() : vOnthullingSpeler();
   return vScorebord();
+}
+
+// Opstartscherm in de groep: elke speler loopt zijn instellingen door en drukt op Gereed.
+// Pas als iedereen gereed is, kan de host de opdrachten uitdelen.
+const OPSTART = ['avatar', 'geluid', 'meldingen', 'beperkingen'];
+function vOpstart() {
+  const stap = Math.min(S.opstart || 0, OPSTART.length - 1), w = OPSTART[stap], laatste = stap === OPSTART.length - 1, f = S.form;
+  let kop, tekst, inhoud;
+  if (w === 'avatar') {
+    kop = 'Wie zit hier aan tafel?'; tekst = 'Zo zien de anderen je in de lijst en bij de onthulling.';
+    inhoud = profielKiezer();
+  } else if (w === 'geluid') {
+    kop = 'Geluid en je zoemer'; tekst = 'Druk je op <b>Betrapt!</b>, dan klinkt je zoemer. Alleen op jouw telefoon. Zet het volume van je telefoon wat hoger: dat kan de app niet zelf.';
+    inhoud = `<div class="seg" style="grid-template-columns:1fr 1fr">${[['aan', 'Geluid aan'], ['uit', 'Liever stil']].map(([k, t]) => `<button data-a="opstart-geluid" data-val="${k}" aria-pressed="${(k === 'aan') === geluidAan()}">${t}</button>`).join('')}</div>
+      ${geluidAan() ? `<span class="label" style="margin-top:6px">Kies je zoemer (tik om te horen)</span>${zoemerKeuze()}` : '<p class="pf-noot">Je kunt het geluid later aanzetten via het menu (⋯).</p>'}`;
+  } else if (w === 'meldingen') {
+    const st = pushKan() ? Notification.permission : 'kan_niet', aan = meldingenAan();
+    kop = 'Meldingen'; tekst = 'Roept iemand <b>Betrapt!</b>, dan trilt je telefoon en krijg je een melding, ook als hij op slot in je zak zit. Ben je zelf betrapt, dan hoor je na een minuut dat je een nieuwe opdracht hebt.';
+    inhoud = aan ? `<div class="oz-status ok">${I.vink}<span><b>Meldingen staan aan.</b> Je mist niks.</span></div>`
+      : st === 'kan_niet' ? `<div class="oz-status">${I.bel}<span><b>Kan hier niet.</b> Op een iPhone werkt het alleen als Betrapt! op je beginscherm staat (Deel › Zet op beginscherm).</span></div>`
+      : st === 'denied' ? `<div class="oz-status">${I.belUit}<span><b>Geblokkeerd.</b> Zet ze aan via de instellingen van je telefoon › Apps › Betrapt! (of je browser) › Meldingen.</span></div>`
+      : `<button class="btn groen-rand" data-a="opstart-meldingen">${I.bel}Meldingen toestaan</button>`;
+  } else {
+    const mijn = ls.get('beperkingen', []) || [];
+    kop = 'Waar moeten we rekening mee houden?'; tekst = 'Vink aan wat voor jou geldt. Je krijgt dan geen opdrachten die daar niet bij passen, en niemand krijgt een opdracht waarbij dat met jou moet. Alleen jij ziet dit.';
+    inhoud = `<div class="pf-lijst">${BEPERKINGEN.map(([k, t, u]) => `<button class="pf-rij" role="checkbox" aria-checked="${mijn.includes(k)}" data-a="beperking" data-val="${k}"><span class="pf-vink">${mijn.includes(k) ? I.vink : ''}</span><span><b>${t}</b><small>${u}</small></span></button>`).join('')}</div>
+      <p class="pf-noot">Niks van toepassing? Dan vink je niks aan.</p>`;
+  }
+  const kanVerder = w !== 'avatar' || f.geslacht;
+  return `<main class="screen licht opstart">
+    <div class="kop-terug" style="justify-content:space-between;padding-bottom:0">
+      <span class="oz-avond">${esc(S.sessie.naam)}</span>
+      <button class="iconbtn" data-a="menu" aria-label="Menu">${I.meer}</button></div>
+    <div class="oz-stappen" aria-label="Stap ${stap + 1} van ${OPSTART.length}">${OPSTART.map((_, i) => `<i class="${i < stap ? 'af' : i === stap ? 'nu' : ''}"></i>`).join('')}<span>Stap ${stap + 1} van ${OPSTART.length}</span></div>
+    <div class="body">
+      <h1 class="titel-serif" style="color:var(--kerstrood)">${kop}</h1>
+      <p class="pf-p">${tekst}</p>
+      ${inhoud}
+      ${S.fout ? `<p class="error" role="alert">${esc(S.fout)}</p>` : ''}
+    </div>
+    <div class="foot">
+      <button class="btn rood" data-a="${laatste ? 'opstart-gereed' : 'opstart-verder'}" ${!kanVerder || S.bezig ? 'disabled' : ''}>${laatste ? `${I.vink}Gereed` : 'Volgende'}</button>
+      ${!kanVerder ? '<p class="foot-note">Kies eerst man of vrouw en een avatar.</p>' : ''}
+      ${stap > 0 ? '<button class="btn ghost klein" data-a="opstart-vorige">Terug</button>' : `<button class="btn ghost klein" style="color:var(--ink2)" data-a="${echteHost() ? 'annuleer' : 'verlaat'}">${echteHost() ? 'Avond annuleren' : 'Verlaten'}</button>`}
+    </div></main>`;
 }
 
 // Toestemmingsschermen bij het openen van de app, vóór je een avond start of aanschuift.
@@ -474,7 +519,8 @@ function hostBanners() {
 
 function vLobby() {
   const s = S.sessie, me = ik(), host = isHost(), sp = actief();
-  const laatste = sp.length > 1 ? Math.max(...sp.map((p) => p.volgnr)) : -1;
+  const nietKlaar = sp.filter((p) => !p.gereed), wacht = nietKlaar.map((p) => p.naam);
+  const wachtTekst = wacht.length === 1 ? `${esc(wacht[0])} is nog bezig met de instellingen.` : `${esc(wacht.slice(0, -1).join(', '))} en ${esc(wacht.at(-1))} zijn nog bezig met de instellingen.`;
   return `<main class="screen licht">
     <div class="lobby-kaart stippen">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span class="naam-avond">${esc(s.naam)}</span>
@@ -489,14 +535,15 @@ function vLobby() {
     <div class="sectie"><h2>Aan tafel</h2><span>${plural(sp.length, 'speler', 'spelers')}</span></div>
     <div class="raster" style="flex-grow:1">
       ${sp.map((p, i) => { const tik = host && p.id !== me?.id; return `<${tik ? `button data-a="spelermenu" data-id="${p.id}" aria-label="Opties voor ${esc(p.naam)}" style="font:inherit;color:inherit;text-align:left"` : 'div'} class="speler-kaart">${ini(p, i)}<span class="naam">${esc(p.naam)}${p.id === me?.id ? ' <span style="font-weight:400;color:var(--ink2)">(jij)</span>' : ''}</span>
-        ${p.volgnr === laatste && p.id !== me?.id ? '<span class="nieuw">nieuw</span>' : ''}</${tik ? 'button' : 'div'}>`; }).join('')}
+        ${p.gereed ? `<span class="gr-tag ok" role="img" aria-label="gereed" title="gereed">${I.vink}</span>` : '<span class="gr-tag" role="img" aria-label="nog bezig" title="nog bezig"><i></i><i></i><i></i></span>'}</${tik ? 'button' : 'div'}>`; }).join('')}
       ${sp.length < 20 ? `<div class="speler-kaart leeg"><span class="ini" style="border:1.5px dashed #D9C6AA"></span>Nog iemand?</div>` : ''}
     </div>
     <div class="foot">
       ${S.fout ? `<p class="error" role="alert">${esc(S.fout)}</p>` : ''}
-      ${host ? `<button class="btn rood" data-a="start" ${sp.length < 3 || S.bezig ? 'disabled' : ''}><span style="width:20px;height:20px;color:var(--feestgoud)">${I.ster}</span>${S.bezig ? 'Opdrachten uitdelen…' : 'Deel de opdrachten uit'}</button>
-        <p class="foot-note">${sp.length < 3 ? `Nog ${3 - sp.length} speler${3 - sp.length === 1 ? '' : 's'} nodig.` : 'Eerst een korte uitleg, dan je opdracht. Daarna wordt je scherm donker en discreet.'}</p>`
-        : `<div style="display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ink2);font-size:14px;padding:12px"><div class="spinner" style="width:18px;height:18px;border-width:2px"></div>Wachten tot de host de opdrachten uitdeelt…</div>`}
+      ${host ? `<button class="btn rood" data-a="start" ${sp.length < 3 || nietKlaar.length || S.bezig ? 'disabled' : ''}><span style="width:20px;height:20px;color:var(--feestgoud)">${I.ster}</span>${S.bezig ? 'Opdrachten uitdelen…' : 'Deel de opdrachten uit'}</button>
+        <p class="foot-note">${sp.length < 3 ? `Nog ${3 - sp.length} speler${3 - sp.length === 1 ? '' : 's'} nodig.` : nietKlaar.length ? `Wachten tot iedereen gereed is. ${wachtTekst}` : 'Iedereen is gereed. Eerst een korte uitleg, dan je opdracht. Daarna wordt je scherm donker en discreet.'}</p>`
+        : `<div style="display:flex;align-items:center;justify-content:center;gap:10px;color:var(--ink2);font-size:14px;padding:12px"><div class="spinner" style="width:18px;height:18px;border-width:2px"></div>${nietKlaar.length ? `Je bent gereed. ${wachtTekst}` : 'Iedereen is gereed. Wachten tot de host de opdrachten uitdeelt…'}</div>`}
+      <button class="btn ghost klein" data-a="opstart-terug">Mijn instellingen aanpassen</button>
       ${echteHost() ? `<button class="btn ghost klein" style="color:var(--kerstrood)" data-a="annuleer">Avond annuleren</button>` : `<button class="btn ghost klein" style="color:var(--ink2)" data-a="verlaat">Verlaten</button>`}
     </div></main>`;
 }
@@ -934,14 +981,14 @@ function vSheet() {
     const host = echteHost() && S.sessie?.status === 'spel', me = ik();
     const stil = openBesch().filter((b) => (nu() - new Date(b.laatste_meedoen).getTime()) / 1000 > HOST_SLUIT && b.beschuldigde_id !== me?.id);
     const inSpel = S.view === 'sessie' && S.sessie?.status === 'spel';
-    const mAan = meldingenAan(), zn = zoemerNr();
+    const mAan = meldingenAan();
     const schakel = (a, aan, ico, titel, sub, uit) => `<button class="mn-schakel" data-a="${a}" role="switch" aria-checked="${aan}" ${uit ? 'disabled' : ''}>
         <span class="mn-ico">${ico}</span><span class="mn-t"><b>${titel}</b><small>${sub}</small></span><span class="schakelaar ${aan ? 'aan' : ''}"><i></i></span></button>`;
     inner = `<h2>Menu</h2>
       <span class="k">Permissies</span>
       <div class="mn-groep">
         ${schakel('geluid-wissel', geluidAan(), I.geluid, 'Zoemer en geluid', geluidAan() ? 'Zet ook het volume van je telefoon hoger' : 'Uit: Betrapt! is stil')}
-        ${geluidAan() ? `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}">${esc(n)}</button>`).join('')}</div>` : ''}
+        ${geluidAan() ? `<div class="mn-zm-wrap">${zoemerKeuze()}</div>` : ''}
         ${schakel('meldingen-wissel', mAan, I.bel, 'Meldingen', !pushKan() ? 'Op iPhone alleen vanaf je beginscherm' : pushStatus() === 'denied' ? 'Geblokkeerd: zet ze aan in je telefooninstellingen' : mAan ? 'Je hoort het als iemand Betrapt! roept' : 'Uit: je mist betrappingen', !pushKan() || pushStatus() === 'denied')}
       </div>
       <button class="btn klein" data-a="profiel">${I.hand}Mijn beperkingen</button>
@@ -1224,13 +1271,68 @@ const ZOEMERS = [
   ['Tadaa', (c) => { [523.25, 659.25, 783.99].forEach((f, i) => toon(c, { type: 'triangle', f1: f, t: i * 0.09, duur: 0.5, piek: 0.4, galm: true })); }],
   ['Stempel', (c) => { toon(c, { f1: 150, f2: 45, duur: 0.32, piek: 0.95 }); toon(c, { type: 'triangle', f1: 90, f2: 40, duur: 0.22, piek: 0.5 }); }],
 ];
-const zoemerNr = () => Math.min(ZOEMERS.length - 1, Math.max(0, ls.get('zoemer', 0)));
+// Eigen zoemer: zelf opgenomen (max 3 s), bewaard op deze telefoon. Stilte aan het begin wordt overgeslagen
+// en het volume gelijkgetrokken, zodat hij meteen en even hard klinkt als de andere zoemers.
+const EIGEN = ZOEMERS.length, OPNAME_MAX = 3000;
+const zoemerNr = () => { const n = ls.get('zoemer', 0); return n === EIGEN && ls.get('zoemer.eigen') ? EIGEN : Math.min(ZOEMERS.length - 1, Math.max(0, n)); };
+let EIGEN_BUF = null, REC = null;
+async function eigenBuffer(ctx) {
+  const d = ls.get('zoemer.eigen'); if (!d) return null;
+  if (EIGEN_BUF?.d === d) return EIGEN_BUF;
+  const bin = Uint8Array.from(atob(d.slice(d.indexOf(',') + 1)), (c) => c.charCodeAt(0));
+  const buf = await new Promise((ok, nee) => { const p = ctx.decodeAudioData(bin.buffer, ok, nee); p?.catch?.(nee); });
+  const x = buf.getChannelData(0); let piek = 0; for (let i = 0; i < x.length; i++) piek = Math.max(piek, Math.abs(x[i]));
+  let start = 0; const drempel = piek * 0.12; while (start < x.length && Math.abs(x[start]) < drempel) start++;
+  EIGEN_BUF = { d, buf, start: Math.max(0, start / buf.sampleRate - 0.02), gain: piek > 0 ? Math.min(6, 0.7 / piek) : 1 };
+  return EIGEN_BUF;
+}
+function speelEigen(ctx) {
+  eigenBuffer(ctx).then((e) => {
+    if (!e) return; const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = e.buf; g.gain.value = e.gain; src.connect(g).connect(MASTER); src.start(0, e.start);
+  }).catch(() => { try { new Audio(ls.get('zoemer.eigen')).play(); } catch {} });
+}
 function zoemer(nr = zoemerNr()) {
   const ctx = audio(); if (!ctx) return;
-  try { ZOEMERS[nr][1](ctx); } catch {}
+  try { if (nr === EIGEN) speelEigen(ctx); else ZOEMERS[nr][1](ctx); } catch {}
+}
+async function startOpname() {
+  if (REC) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Opnemen lukt hier niet', 'Deze browser kan geen geluid opnemen. Kies een van de zoemers.', 5000); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+  catch { toast('Geen toegang tot je microfoon', 'Sta de microfoon toe voor Betrapt! in de instellingen van je telefoon, dan kun je een eigen zoemer opnemen.', 6000); return; }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t));
+  let mr; try { mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined); } catch { mr = new MediaRecorder(stream); }
+  const delen = [];
+  mr.ondataavailable = (e) => { if (e.data?.size) delen.push(e.data); };
+  mr.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop()); clearTimeout(REC?.t); REC = null;
+    const blob = new Blob(delen, { type: mr.mimeType || type || 'audio/webm' });
+    if (blob.size < 500) { toast('Niks opgenomen', 'Probeer het nog eens, iets dichter bij de microfoon.', 4000); render(); return; }
+    const fr = new FileReader();
+    fr.onload = () => {
+      try { localStorage.setItem('ta.zoemer.eigen', JSON.stringify(fr.result)); } catch { toast('Opname te groot', 'Probeer een kortere opname.', 4000); render(); return; }
+      EIGEN_BUF = null; ls.set('zoemer', EIGEN); if (!geluidAan()) ls.set('geluid', 'aan');
+      render(); zoemer(EIGEN);
+    };
+    fr.readAsDataURL(blob);
+  };
+  mr.start(); tril(TRIL.tik);
+  REC = { mr, t: setTimeout(stopOpname, OPNAME_MAX) };
+  render();
+}
+function stopOpname() { try { if (REC?.mr.state === 'recording') REC.mr.stop(); } catch {} }
+function zoemerKeuze() {
+  const zn = zoemerNr(), eigen = !!ls.get('zoemer.eigen');
+  return `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}">${esc(n)}</button>`).join('')}
+      ${eigen ? `<button class="zm zm-eigen ${zn === EIGEN ? 'aan' : ''}" role="radio" aria-checked="${zn === EIGEN}" data-a="zoemer-kies" data-i="${EIGEN}">${I.mic}Mijn eigen geluid</button>` : ''}</div>
+    <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-balk"><i></i></span></button>`
+      : `<button class="opn-knop" data-a="opname-start"><span class="opn-dot"></span><b>${eigen ? 'Opnieuw opnemen' : 'Zelf een zoemer opnemen'}</b></button>${eigen ? '<button class="opn-wis" data-a="opname-wis">Wissen</button>' : ''}`}
+      <small>Maximaal 3 seconden. Je geluid blijft op deze telefoon.</small></div>`;
 }
 // Ontgrendel het geluid bij elke tik (iPhone/Chrome spelen pas na een aanraking)
-document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) audio(); }, { capture: true, passive: true });
+document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) { const c = audio(); if (c && zoemerNr() === EIGEN) eigenBuffer(c).catch(() => {}); } }, { capture: true, passive: true });
 
 // ---------- feest bij onthulling ----------
 function feest(groot) {
@@ -1275,7 +1377,6 @@ const ACTIES = {
   'maak-test': () => doe(async () => {
     const f = S.form, t = f.test;
     if (!f.hostNaam.trim()) throw new Error('naam_leeg');
-    if (!f.geslacht) throw new Error('geslacht_leeg');
     ls.set('naam', f.hostNaam.trim()); ls.set('profiel', { geslacht: f.geslacht, avatar: f.avatar ?? 0 });
     let r;
     try {
@@ -1284,7 +1385,7 @@ const ACTIES = {
     } catch (e) { if (String(e.message).includes('pin_fout')) { ls.del('testpin'); S.view = 'home'; } throw e; }
     await zetProfiel(r.sessie_id);
     if (!t.uitleg) ls.set('ceremonie.' + r.sessie_id + '.alle', true);
-    if (t.begin === 'spel') await rpc('start_spel', { p_sessie: r.sessie_id });
+    if (t.begin === 'spel') { if (!S.form.geslacht) { S.form.geslacht = 'm'; S.form.avatar = 0; await zetProfiel(r.sessie_id); } await rpc('zet_gereed', { p_sessie: r.sessie_id }); await rpc('start_spel', { p_sessie: r.sessie_id }); }
     await betreed(r.sessie_id);
   }),
   soort: (el) => { const c = S.form.soorten, v = el.dataset.val; if (c.includes(v) && c.length === 1) return; S.form.soorten = c.includes(v) ? c.filter((x) => x !== v) : [...c, v]; },
@@ -1294,7 +1395,6 @@ const ACTIES = {
   maak: () => doe(async () => {
     const f = S.form;
     if (!f.hostNaam.trim()) throw new Error('naam_leeg');
-    if (!f.geslacht) throw new Error('geslacht_leeg');
     ls.set('naam', f.hostNaam.trim()); ls.set('profiel', { geslacht: f.geslacht, avatar: f.avatar ?? 0 });
     const r = await rpc('maak_sessie', { p_naam: f.naam || null, p_host_naam: f.hostNaam, p_thema: f.thema, p_moeilijkheid: f.moeilijkheid, p_context: f.context.filter((c) => c !== 'versiering' || f.thema === 'kerst'), p_punten: f.punten, p_soorten: f.soorten });
     await zetProfiel(r.sessie_id);
@@ -1360,6 +1460,15 @@ const ACTIES = {
   'geluid-aan': () => { geluidVerberg(); ls.set('geluid', 'aan'); START.geluid = true; audio(); zoemer(); },
   'geluid-uit': () => { geluidVerberg(); ls.set('geluid', 'uit'); START.geluid = true; },
   'geluid-wissel': () => { if (geluidAan()) ls.set('geluid', 'uit'); else { ls.set('geluid', 'aan'); audio(); zoemer(); } },
+  'opstart-verder': () => { if (OPSTART[S.opstart || 0] === 'avatar') zetProfiel(S.sid); S.opstart = (S.opstart || 0) + 1; S.fout = null; window.scrollTo(0, 0); },
+  'opstart-vorige': () => { stopOpname(); S.opstart = Math.max(0, (S.opstart || 0) - 1); window.scrollTo(0, 0); },
+  'opstart-geluid': (el) => { if (el.dataset.val === 'aan') { ls.set('geluid', 'aan'); audio(); zoemer(); } else { stopOpname(); ls.set('geluid', 'uit'); } },
+  'opstart-meldingen': () => { ls.del('meldingen.uit'); pushAan().then(render); },
+  'opstart-gereed': () => doe(async () => { stopOpname(); ls.set('profiel.gezien', true); await zetProfiel(S.sid); await rpc('zet_gereed', { p_sessie: S.sid, p_gereed: true }); S.opstart = 0; await laadAlles(); }),
+  'opstart-terug': () => doe(async () => { S.opstart = 0; await rpc('zet_gereed', { p_sessie: S.sid, p_gereed: false }); await laadAlles(); }),
+  'opname-start': () => startOpname(),
+  'opname-stop': () => stopOpname(),
+  'opname-wis': () => { ls.del('zoemer.eigen'); EIGEN_BUF = null; if (ls.get('zoemer', 0) === EIGEN) ls.set('zoemer', 0); },
   'zoemer-kies': (el) => { ls.set('zoemer', Number(el.dataset.i)); zoemer(Number(el.dataset.i)); },
   'meldingen-wissel': () => { if (meldingenAan()) { ls.set('meldingen.uit', true); pushAfmelden(); } else { ls.del('meldingen.uit'); return pushAan().then(render); } },
   'app-sluiten': () => { S.sheet = null; try { window.close(); } catch {} setTimeout(() => { S.gesloten = true; render(); }, 250); },
@@ -1382,6 +1491,7 @@ const ACTIES = {
 
 async function zetProfiel(sid) {
   zetBeperkingen(sid);
+  if (!S.form.geslacht) return;
   try { await rpc('zet_profiel', { p_sessie: sid, p_geslacht: S.form.geslacht, p_avatar: S.form.avatar ?? 0 }); } catch (e) { console.warn('profiel', e); }
 }
 async function joinMet(keuze) {
@@ -1389,7 +1499,6 @@ async function joinMet(keuze) {
     const f = S.form;
     if (f.code.replace(/\s/g, '').length !== 4) throw new Error('code_kort');
     if (!f.spelerNaam.trim()) throw new Error('naam_leeg');
-    if (!f.geslacht) throw new Error('geslacht_leeg');
     ls.set('naam', f.spelerNaam.trim()); ls.set('profiel', { geslacht: f.geslacht, avatar: f.avatar ?? 0 });
     const r = await rpc('join_sessie', { p_code: f.code, p_naam: f.spelerNaam, p_keuze: keuze });
     if (r.status === 'naam_bestaat') { S.sheet = { type: 'naambestaat', naam: r.naam }; return; }

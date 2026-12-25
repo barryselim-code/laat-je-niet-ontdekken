@@ -1126,3 +1126,41 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 
 .dossier2.ds-vast .ds2-dicht { padding-bottom: 24px; }
 .mock .knopjes > span:only-child { flex: 1; }
+
+/* ---------- opstartscherm in de groep en eigen zoemer ---------- */
+.opstart .body { gap: 14px; }
+.oz-avond { font-family: var(--serif, Georgia, serif); font-size: 18px; color: var(--kerstrood); font-weight: 700; }
+.oz-stappen { display: flex; align-items: center; gap: 6px; padding: 4px 24px 0; }
+.oz-stappen i { width: 26px; height: 5px; border-radius: 3px; background: #E3D3BC; }
+.oz-stappen i.af { background: var(--den, #1F5C45); }
+.oz-stappen i.nu { background: var(--kerstrood); width: 38px; }
+.oz-stappen span { margin-left: 6px; font-size: 13px; color: var(--ink2); }
+.oz-status { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 14px; background: #fff; border: 1px solid #E8D9C2; font-size: 14px; line-height: 1.45; color: #4A3A30; }
+.oz-status svg { width: 22px; height: 22px; flex: none; color: #8A6E58; }
+.oz-status.ok { border-color: #B9D3C3; background: #EEF6F0; }
+.oz-status.ok svg { color: var(--den, #1F5C45); }
+.opstart .mn-zoemers { padding: 0; }
+.opstart .zm { border-color: #DCCAB0; background: #fff; color: var(--ink); }
+.opstart .zm.aan { border-color: var(--kerstrood); background: #FBEAEA; color: var(--kerstrood); }
+.zm-eigen { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; }
+.zm-eigen svg { width: 18px; height: 18px; }
+.mn-zm-wrap { padding: 2px 8px 10px 44px; }
+.mn-zm-wrap .mn-zoemers { padding: 0; }
+.opname { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.opname small { flex-basis: 100%; font-size: 12px; opacity: .75; }
+.opn-knop { position: relative; overflow: hidden; flex: 1; min-height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border-radius: 12px; border: 1.5px dashed currentColor; background: transparent; color: inherit; font: inherit; font-size: 14px; text-align: left; }
+.opn-dot { width: 12px; height: 12px; border-radius: 50%; background: #D8383F; flex: none; }
+.opn-knop.neemt { border-style: solid; border-color: #D8383F; color: #D8383F; }
+.opn-knop.neemt .opn-dot { animation: opnPuls .8s ease-in-out infinite; }
+.opn-balk { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(216,56,63,.18); }
+.opn-balk i { display: block; height: 100%; width: 100%; background: #D8383F; transform-origin: left; animation: opnBalk 3s linear forwards; }
+.opn-wis { min-height: 46px; padding: 0 14px; border-radius: 12px; border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; font-size: 14px; opacity: .8; }
+@keyframes opnPuls { 50% { transform: scale(.6); opacity: .5; } }
+@keyframes opnBalk { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.opstart .opname { color: var(--ink); }
+.gr-tag { flex: none; width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; gap: 2px; background: #F1E6D6; }
+.gr-tag i { width: 4px; height: 4px; border-radius: 50%; background: #A8937A; animation: grPuls 1.2s ease-in-out infinite; }
+.gr-tag i:nth-child(2) { animation-delay: .2s; } .gr-tag i:nth-child(3) { animation-delay: .4s; }
+.gr-tag.ok { background: var(--den, #1F5C45); color: #fff; }
+.gr-tag svg { width: 14px; height: 14px; }
+@keyframes grPuls { 50% { opacity: .3; } }
