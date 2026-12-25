@@ -231,6 +231,30 @@ create table if not exists public.aanwezig (
 -- ---------------------------------------------------------------------
 -- Toegang
 -- ---------------------------------------------------------------------
+-- Feedbackronde 2 (15 nov): doorspelen na betrapt, Kan niet, joker met strafpunt, beperkingen
+alter table public.spelers add column if not exists opdracht_status text not null default 'actief'
+  check (opdracht_status in ('actief', 'wacht', 'klaar'));   -- wacht = 1 minuut na betrapt; klaar = geen opdracht meer (laatste 10 min)
+alter table public.spelers add column if not exists punten_joker int not null default 0;
+alter table public.spelers add column if not exists jokers_gebruikt int not null default 0;
+alter table public.toewijzingen add column if not exists wacht_tot timestamptz;
+alter table public.afgeronde_opdrachten add column if not exists uitkomst text not null default 'geflikt'
+  check (uitkomst in ('geflikt', 'betrapt', 'kan_niet', 'niet_af', 'gelogen'));
+alter table public.afgeronde_opdrachten add column if not exists uitkomst_orig text;
+alter table public.afgeronde_opdrachten add column if not exists punten_orig int;
+alter table public.afgeronde_opdrachten add column if not exists reden text;      -- Kan niet: ontbreekt / kan_niet / beperking
+alter table public.afgeronde_opdrachten add column if not exists oordeel text;    -- host bij de onthulling: terecht / onterecht
+alter table public.afgeronde_opdrachten add column if not exists beschuldiging_id uuid;
+alter table public.sessies add column if not exists onthul_opdracht int not null default 0;
+alter table public.sessies add column if not exists onthul_versie int not null default 0;
+alter table geheim.missies add column if not exists beperking text[] not null default '{}';
+-- Beperkingen per speler (W15): alleen de server leest ze, niet de andere spelers
+create table if not exists public.profielen (
+  speler_id   uuid primary key references public.spelers(id) on delete cascade,
+  beperkingen text[] not null default '{}'
+);
+alter table public.profielen enable row level security;
+revoke all on public.profielen from anon, authenticated;
+
 create or replace function public.is_lid(p_sessie uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.spelers
@@ -304,6 +328,62 @@ language sql immutable set search_path = public as $$
               when floor(extract(epoch from p_tot - p_van) / 60) <= 40 then 5
               else 4 end
 $$;
+
+-- Seconden dat je aan je opdracht kon werken: de klok staat stil tijdens elke Betrapt!-discussie aan tafel
+create or replace function geheim.speelsec(p_sessie uuid, p_van timestamptz, p_tot timestamptz) returns numeric
+language sql stable security definer set search_path = public as $$
+  select greatest(0, extract(epoch from (p_tot - p_van)) - coalesce((
+    select sum(extract(epoch from upper(r) - lower(r)))
+      from unnest((select range_agg(tstzrange(b.aangemaakt, greatest(b.aangemaakt, coalesce(b.afgerond_op, now()))))
+                     from public.beschuldigingen b where b.sessie_id = p_sessie)
+                  * tstzmultirange(tstzrange(p_van, greatest(p_van, p_tot)))) r), 0))
+$$;
+-- Punten voor een geflikte opdracht (puntentabel ronde 2): 0-5 min +8, 6-10 +7, 11-15 +6, 16-20 +5, later +4
+create or replace function geheim.opdrachtpunten(p_sessie uuid, p_van timestamptz, p_tot timestamptz) returns int
+language sql stable security definer set search_path = public as $$
+  select case when q.s <= 300 then 8 when q.s <= 600 then 7 when q.s <= 900 then 6 when q.s <= 1200 then 5 else 4 end
+    from (select geheim.speelsec(p_sessie, p_van, p_tot) as s) q
+$$;
+-- Laatste 10 minuten van de 45 (W18)
+create or replace function geheim.laatste10(p_sessie uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select coalesce((select gestart_op <= now() - interval '35 minutes' from public.sessies where id = p_sessie), false)
+$$;
+-- Past een opdracht bij iemands beperkingen? (eten, drinken, reiken, bord)
+create or replace function geheim.past(p_bep text[], p_vereist text[], p_beperking text[]) returns boolean
+language sql immutable set search_path = public as $$
+  select not (('eten' = any(p_bep) and 'eten' = any(p_vereist)) or ('drinken' = any(p_bep) and 'drinken' = any(p_vereist))
+           or ('reiken' = any(p_bep) and 'reiken' = any(p_beperking)) or ('bord' = any(p_bep) and 'bord-doelwit' = any(p_beperking)))
+$$;
+create or replace function geheim.bep(p_speler uuid) returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce((select beperkingen from public.profielen where speler_id = p_speler), '{}')
+$$;
+-- Totaal van een speler: alle afgeronde opdrachten + betrappen + joker
+create or replace function geheim.totaal(p_speler uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce((select sum(punten) from public.afgeronde_opdrachten where speler_id = p_speler), 0)::int
+       + coalesce((select punten_beschuldiging + punten_joker from public.spelers where id = p_speler), 0)
+$$;
+-- Huidige opdracht van een speler vastleggen met een uitkomst
+create or replace function geheim.archiveer(p_speler uuid, p_uitkomst text, p_punten int, p_reden text default null, p_besch uuid default null)
+returns void language sql security definer set search_path = public as $$
+  insert into public.afgeronde_opdrachten (speler_id, sessie_id, missie_id, tekst_enc, toegewezen_op, voltooid_op, getuigen,
+                                           punten, punten_orig, uitkomst, uitkomst_orig, reden, beschuldiging_id)
+  select t.speler_id, t.sessie_id, t.missie_id, t.tekst_enc, t.toegewezen_op, now(), t.getuigen,
+         p_punten, p_punten, p_uitkomst, p_uitkomst, p_reden, p_besch
+    from public.toewijzingen t where t.speler_id = p_speler;
+$$;
+-- Na Geflikt! of Kan niet: meteen een nieuwe opdracht, behalve in de laatste 10 minuten (W18, W19)
+create or replace function geheim.volgende(p_speler uuid) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if geheim.laatste10((select sessie_id from public.spelers where id = p_speler)) then
+    update public.spelers set opdracht_status = 'klaar' where id = p_speler;
+  else
+    perform geheim.wijs_toe(p_speler);
+  end if;
+end $$;
 
 -- W4/W5: pushmelding versturen via de Edge Function 'push' (pg_net). Zonder instellingen gebeurt er niets.
 create or replace function geheim.push(p_sessie uuid, p_ontvangers uuid[], p_bericht jsonb)
@@ -387,9 +467,12 @@ declare
   sp public.spelers; s public.sessies; m geheim.missies;
   v_levels int[]; v_kids boolean; v_used text[]; v_fams text[]; v_andere int; v_oud_soort text;
   v_stage int; v_doelwit uuid; v_doelwitnaam text; v_woord text; v_getal int;
-  v_tekst text; v_uitleg text; v_oud public.toewijzingen;
+  v_tekst text; v_uitleg text; v_oud public.toewijzingen; v_bep text[];
 begin
   select * into sp from public.spelers where id = p_speler;
+  v_bep := geheim.bep(p_speler);
+  update public.spelers set opdracht_status = 'actief' where id = p_speler;
+  update public.toewijzingen set wacht_tot = null where speler_id = p_speler;
   select * into s from public.sessies where id = sp.sessie_id;
   select * into v_oud from public.toewijzingen where speler_id = p_speler;
 
@@ -463,7 +546,9 @@ begin
        and (mi.leeftijd <> '18+' or not v_kids)
        and (mi.leeftijd <> 'kids' or v_kids)
        and mi.vereist <@ s.context
-       and (not mi.doelwit or v_andere > 0)
+       and geheim.past(v_bep, mi.vereist, mi.beperking)          -- W15: beperkingen nooit versoepelen
+       and (not mi.doelwit or exists (select 1 from public.spelers x
+             where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and geheim.past(geheim.bep(x.id), mi.vereist, mi.beperking)))
        and (not mi.heeft_woord or exists (select 1 from geheim.woorden))
      order by coalesce(cat.c, 0), random()
      limit 1;
@@ -487,7 +572,7 @@ begin
   if m.doelwit then
     select x.id, x.naam into v_doelwit, v_doelwitnaam
       from public.spelers x
-     where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd
+     where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and geheim.past(geheim.bep(x.id), m.vereist, m.beperking)
      order by (select count(*) from public.toewijzingen t
                 where t.sessie_id = s.id and t.doelwit_id = x.id and t.speler_id <> p_speler) >= 2,
               (select count(*) from public.toewijzingen t
@@ -530,14 +615,9 @@ end $$;
 --  goed: wie Betrapt! riep +5, wie het ook zag +2
 --  fout: wie het ook zag -1; wie Betrapt! riep -2, en elke volgende foute Betrapt! van dezelfde speler 1 meer (max -5)
 create or replace function geheim.betrap_punten(p_rol text, p_goed boolean, p_speler uuid, p_sessie uuid, p_niet uuid)
-returns int language sql stable security definer set search_path = public as $$
-  select case
-    when p_goed then case p_rol when 'eerste' then 5 else 2 end
-    when p_rol <> 'eerste' then -1
-    else -least(5, 2 + (select count(*) from public.deelnames d join public.beschuldigingen b on b.id = d.beschuldiging_id
-                         where d.speler_id = p_speler and d.sessie_id = p_sessie and d.rol = 'eerste'
-                           and d.punten < 0 and b.id <> p_niet)::int)
-  end
+returns int language sql immutable set search_path = public as $$
+  select case when p_goed then case p_rol when 'eerste' then 6 else 2 end
+              else case p_rol when 'eerste' then -3 else -2 end end
 $$;
 
 -- Beschuldiging afsluiten met punten
@@ -547,29 +627,17 @@ declare b public.beschuldigingen;
 begin
   select * into b from public.beschuldigingen where id = p_id for update;
   if b.status <> 'open' then raise exception 'al_afgerond'; end if;
-
-  update public.deelnames
-     set punten = geheim.betrap_punten(rol, p_toegeven, speler_id, sessie_id, p_id)
-   where beschuldiging_id = p_id;
-
-  update public.spelers x
-     set punten_beschuldiging = x.punten_beschuldiging + d.punten
-    from public.deelnames d
-   where d.beschuldiging_id = p_id and d.speler_id = x.id;
-
-  if p_toegeven then
-    update public.spelers set ontmaskerd = true, ontmaskerd_op = now() where id = b.beschuldigde_id;
-  end if;
-
+  update public.deelnames set punten = geheim.betrap_punten(rol, p_toegeven, speler_id, sessie_id, p_id) where beschuldiging_id = p_id;
+  update public.spelers x set punten_beschuldiging = x.punten_beschuldiging + d.punten
+    from public.deelnames d where d.beschuldiging_id = p_id and d.speler_id = x.id;
   update public.beschuldigingen
-     set status = case when p_toegeven then 'toegegeven' else 'afgewezen' end,
-         door_host = p_door_host, afgerond_op = now()
+     set status = case when p_toegeven then 'toegegeven' else 'afgewezen' end, door_host = p_door_host, afgerond_op = now()
    where id = p_id;
-
-  -- W8: is iedereen betrapt, dan is het spel direct voorbij
-  if p_toegeven and not exists (select 1 from public.spelers
-                                 where sessie_id = b.sessie_id and not verwijderd and not ontmaskerd) then
-    perform geheim.beeindig(b.sessie_id);
+  if p_toegeven then
+    -- W17: betrapt kost 5 punten; over een minuut een nieuwe opdracht
+    perform geheim.archiveer(b.beschuldigde_id, 'betrapt', -5, null, b.id);
+    update public.spelers set opdracht_status = 'wacht' where id = b.beschuldigde_id;
+    update public.toewijzingen set wacht_tot = now() + interval '1 minute' where speler_id = b.beschuldigde_id;
   end if;
 end $$;
 
@@ -704,6 +772,8 @@ begin
   if (select count(*) from public.spelers where sessie_id = s.id and not verwijderd) < 3 then
     raise exception 'te_weinig_spelers';
   end if;
+  -- ronde 2: joker-tellers per ronde op nul (ook na Nog een ronde)
+  update public.spelers set punten_joker = 0, jokers_gebruikt = 0, opdracht_status = 'actief' where sessie_id = s.id;
   for r in select id from public.spelers where sessie_id = s.id and not verwijderd order by random() loop
     perform geheim.wijs_toe(r.id);
   end loop;
@@ -712,35 +782,39 @@ end $$;
 
 create or replace function public.mijn_missie(p_sessie uuid)
 returns json language plpgsql security definer set search_path = public as $$
-declare v public.spelers; t public.toewijzingen; s public.sessies;
+declare v public.spelers; t public.toewijzingen; l public.afgeronde_opdrachten;
 begin
   v := geheim.mij(p_sessie);
-  select * into s from public.sessies where id = p_sessie;
+  if v.opdracht_status = 'wacht' then
+    perform geheim.wacht_klaar(v.id);
+    select * into v from public.spelers where id = v.id;
+  end if;
   select * into t from public.toewijzingen where speler_id = v.id;
   if not found then return json_build_object('heeft_missie', false); end if;
+  select * into l from public.afgeronde_opdrachten where speler_id = v.id order by voltooid_op desc limit 1;
   return json_build_object(
     'heeft_missie', true,
+    'status', v.opdracht_status,
+    'wacht_tot', t.wacht_tot,
     'tekst', geheim.ontsleutel(t.tekst_enc),
     'uitleg', geheim.ontsleutel(t.uitleg_enc),
     'moeilijkheid', t.moeilijkheid,
     'categorie', t.categorie,
-    'voltooid', t.voltooid_op is not null,
-    'voltooid_op', t.voltooid_op,
     'toegewezen_op', t.toegewezen_op,
-    'getuigen', to_json(t.getuigen),
-    'punten', case when t.voltooid_op is not null then geheim.tijdpunten(t.toegewezen_op, t.voltooid_op) end,
-    'eerdere', (select count(*) from public.afgeronde_opdrachten a where a.speler_id = v.id),
-    'eerdere_punten', (select coalesce(sum(a.punten), 0) from public.afgeronde_opdrachten a where a.speler_id = v.id),
+    'pauze_sec', greatest(0, extract(epoch from now() - t.toegewezen_op) - geheim.speelsec(p_sessie, t.toegewezen_op, now())),
     'doelwit', (select x.naam from public.spelers x where x.id = t.doelwit_id),
     'woord', geheim.ontsleutel(t.woord_enc),
-    'ontmaskerd', v.ontmaskerd,
-    'joker_gebruikt', t.joker_gebruikt,
-    'joker_tot', t.eerste_toewijzing + interval '10 minutes',
-    'joker_extra', t.joker_extra,
-    'gratis_wissel', t.gratis_wissel
+    'laatste', case when l.id is null then null else json_build_object('uitkomst', l.uitkomst, 'punten', l.punten, 'op', l.voltooid_op) end,
+    'betrapt_door', case when l.uitkomst = 'betrapt' then (select json_build_object('naam', e.naam, 'op', b.afgerond_op)
+                       from public.beschuldigingen b join public.spelers e on e.id = b.eerste_beschuldiger_id where b.id = l.beschuldiging_id) end,
+    'totaal', geheim.totaal(v.id),
+    'geflikt', (select count(*) from public.afgeronde_opdrachten a where a.speler_id = v.id and a.uitkomst = 'geflikt'),
+    'joker_gratis', t.gratis_wissel or t.joker_extra or v.jokers_gebruikt = 0,
+    'jokers_gebruikt', v.jokers_gebruikt
   );
 end $$;
 
+-- W21: joker 1x gratis per avond, daarna -1; niet in de laatste 10 minuten en niet tijdens een betrapping tegen jou
 create or replace function public.gebruik_joker(p_sessie uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare v public.spelers; t public.toewijzingen; s public.sessies;
@@ -748,65 +822,64 @@ begin
   v := geheim.mij(p_sessie);
   s := geheim.sessie_lock(p_sessie);
   if s.status <> 'spel' then raise exception 'spel_loopt_niet'; end if;
-  if v.ontmaskerd then raise exception 'ontmaskerd'; end if;
+  if v.opdracht_status <> 'actief' then raise exception 'geen_opdracht'; end if;
+  if exists (select 1 from public.beschuldigingen where beschuldigde_id = v.id and status = 'open') then raise exception 'eerst_reageren'; end if;
+  if geheim.laatste10(p_sessie) then raise exception 'laatste10'; end if;
   select * into t from public.toewijzingen where speler_id = v.id for update;
-  if not found then raise exception 'geen_missie'; end if;
-  if t.voltooid_op is not null then raise exception 'al_voltooid'; end if;
-
   if t.gratis_wissel then
     update public.toewijzingen set gratis_wissel = false where speler_id = v.id;
   elsif t.joker_extra then
-    update public.toewijzingen set joker_extra = false, joker_gebruikt = true where speler_id = v.id;
-  elsif not t.joker_gebruikt and now() <= t.eerste_toewijzing + interval '10 minutes' then
-    update public.toewijzingen set joker_gebruikt = true where speler_id = v.id;
+    update public.toewijzingen set joker_extra = false where speler_id = v.id;
   else
-    raise exception 'geen_joker';
+    update public.spelers set punten_joker = punten_joker - case when jokers_gebruikt = 0 then 0 else 1 end,
+                              jokers_gebruikt = jokers_gebruikt + 1 where id = v.id;
   end if;
   perform geheim.wijs_toe(v.id);
 end $$;
 
 drop function if exists public.markeer_voltooid(uuid, uuid, boolean);
+-- Geflikt!: met getuigen vastleggen en meteen een nieuwe opdracht (W7, W19)
 create or replace function public.markeer_voltooid(p_sessie uuid, p_getuigen uuid[] default '{}', p_ongedaan boolean default false)
-returns void language plpgsql security definer set search_path = public as $$
-declare v public.spelers; s public.sessies;
-begin
-  v := geheim.mij(p_sessie);
-  select * into s from public.sessies where id = p_sessie;
-  if s.status <> 'spel' then raise exception 'spel_loopt_niet'; end if;
-  if v.ontmaskerd then raise exception 'ontmaskerd'; end if;
-  if exists (select 1 from unnest(coalesce(p_getuigen, '{}')) g
-              where not exists (select 1 from public.spelers x where x.id = g and x.sessie_id = p_sessie and x.id <> v.id)) then
-    raise exception 'onbekende_speler';
-  end if;
-  if p_ongedaan then
-    update public.toewijzingen set voltooid_op = null, getuigen = '{}' where speler_id = v.id;
-  else
-    update public.toewijzingen set voltooid_op = coalesce(voltooid_op, now()),
-           getuigen = array(select distinct unnest(coalesce(p_getuigen, '{}')))
-     where speler_id = v.id;
-  end if;
-end $$;
-
--- W7: na Geflikt! een nieuwe opdracht pakken. De geflikte opdracht is dan veilig (niet meer te betrappen).
-create or replace function public.nieuwe_opdracht(p_sessie uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare v public.spelers; s public.sessies; t public.toewijzingen;
 begin
   v := geheim.mij(p_sessie);
   s := geheim.sessie_lock(p_sessie);
   if s.status <> 'spel' then raise exception 'spel_loopt_niet'; end if;
-  if v.ontmaskerd then raise exception 'ontmaskerd'; end if;
-  select * into t from public.toewijzingen where speler_id = v.id for update;
-  if not found then raise exception 'geen_missie'; end if;
-  if t.voltooid_op is null then raise exception 'niet_voltooid'; end if;
-  if exists (select 1 from public.beschuldigingen where beschuldigde_id = v.id and status = 'open') then
-    raise exception 'eerst_reageren';
+  if p_ongedaan then raise exception 'niet_meer'; end if;
+  if v.opdracht_status <> 'actief' then raise exception 'geen_opdracht'; end if;
+  if exists (select 1 from public.beschuldigingen where beschuldigde_id = v.id and status = 'open') then raise exception 'eerst_reageren'; end if;
+  if exists (select 1 from unnest(coalesce(p_getuigen, '{}')) g
+              where not exists (select 1 from public.spelers x where x.id = g and x.sessie_id = p_sessie and x.id <> v.id)) then
+    raise exception 'onbekende_speler';
   end if;
-  insert into public.afgeronde_opdrachten (speler_id, sessie_id, missie_id, tekst_enc, toegewezen_op, voltooid_op, getuigen, punten)
-  values (v.id, p_sessie, t.missie_id, t.tekst_enc, t.toegewezen_op, t.voltooid_op, t.getuigen,
-          geheim.tijdpunten(t.toegewezen_op, t.voltooid_op));
+  update public.toewijzingen set getuigen = array(select distinct unnest(coalesce(p_getuigen, '{}'))) where speler_id = v.id
+  returning * into t;
+  perform geheim.archiveer(v.id, 'geflikt', geheim.opdrachtpunten(p_sessie, t.toegewezen_op, now()));
   update public.spelers set opdrachten_geflikt = opdrachten_geflikt + 1 where id = v.id;
-  perform geheim.wijs_toe(v.id);
+  perform geheim.volgende(v.id);
+end $$;
+
+-- Kan niet (W21): reden kiezen, gratis een nieuwe opdracht; de host beoordeelt het bij de onthulling
+create or replace function public.kan_niet(p_sessie uuid, p_reden text)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.spelers; s public.sessies;
+begin
+  v := geheim.mij(p_sessie);
+  s := geheim.sessie_lock(p_sessie);
+  if s.status <> 'spel' then raise exception 'spel_loopt_niet'; end if;
+  if p_reden not in ('ontbreekt', 'kan_niet', 'beperking') then raise exception 'ongeldige_reden'; end if;
+  if v.opdracht_status <> 'actief' then raise exception 'geen_opdracht'; end if;
+  if exists (select 1 from public.beschuldigingen where beschuldigde_id = v.id and status = 'open') then raise exception 'eerst_reageren'; end if;
+  perform geheim.archiveer(v.id, 'kan_niet', 0, p_reden);   -- 'ontbreekt': opdracht is gebruikt, dus komt vanavond bij niemand meer
+  perform geheim.volgende(v.id);
+end $$;
+
+-- W7: na Geflikt! een nieuwe opdracht pakken. De geflikte opdracht is dan veilig (niet meer te betrappen).
+create or replace function public.nieuwe_opdracht(p_sessie uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  raise exception 'niet_meer';   -- sinds ronde 2 komt de nieuwe opdracht automatisch na Geflikt!
 end $$;
 
 -- Beschuldigen. Loopt er al een beschuldiging tegen deze speler, dan doe je mee.
@@ -820,7 +893,7 @@ begin
   select * into d from public.spelers where id = p_beschuldigde and sessie_id = p_sessie and not verwijderd;
   if not found then raise exception 'onbekende_speler'; end if;
   if d.id = v.id then raise exception 'jezelf'; end if;
-  if d.ontmaskerd then raise exception 'al_ontmaskerd'; end if;
+  if d.opdracht_status <> 'actief' then raise exception 'geen_opdracht'; end if;
 
   select * into b from public.beschuldigingen where beschuldigde_id = d.id and status = 'open';
   if found then
@@ -1040,12 +1113,19 @@ end $$;
 -- Spel stoppen en naar de onthulling (host, 45 minuten voorbij, of iedereen betrapt)
 create or replace function geheim.beeindig(p_sessie uuid)
 returns void language plpgsql security definer set search_path = public as $$
+declare r record;
 begin
-  update public.beschuldigingen set status = 'vervallen', afgerond_op = now()
-   where sessie_id = p_sessie and status = 'open';
+  if not exists (select 1 from public.sessies where id = p_sessie and status = 'spel') then return; end if;
+  update public.beschuldigingen set status = 'vervallen', afgerond_op = now() where sessie_id = p_sessie and status = 'open';
+  -- W18: een opdracht die niet af is kost 3 punten
+  for r in select x.id from public.spelers x join public.toewijzingen t on t.speler_id = x.id
+            where x.sessie_id = p_sessie and not x.verwijderd and x.opdracht_status = 'actief' loop
+    perform geheim.archiveer(r.id, 'niet_af', -3);
+  end loop;
+  update public.spelers set opdracht_status = 'klaar' where sessie_id = p_sessie and not verwijderd;
   update public.sessies
      set status = 'onthulling', beeindigd_op = now(), verloopt = now() + interval '24 hours',
-         onthul_index = 0, onthul_stap = 'naam',
+         onthul_index = 0, onthul_stap = 'naam', onthul_opdracht = 0,
          onthul_volgorde = (select coalesce(array_agg(x.id order by random()), '{}')
                               from public.spelers x join public.toewijzingen t on t.speler_id = x.id
                              where x.sessie_id = p_sessie and not x.verwijderd)
@@ -1073,26 +1153,47 @@ alter table public.beschuldigingen drop column if exists alsnog;
 
 create or replace function public.onthul_stap(p_sessie uuid, p_vooruit boolean default true)
 returns void language plpgsql security definer set search_path = public as $$
-declare s public.sessies; n int;
+declare s public.sessies; n int; k int;
+  aantal constant text := 'select greatest(1, count(*))::int from public.afgeronde_opdrachten where speler_id = $1';
 begin
   perform geheim.eis_host(p_sessie);
   s := geheim.sessie_lock(p_sessie);
   if s.status <> 'onthulling' then raise exception 'geen_onthulling'; end if;
   n := coalesce(array_length(s.onthul_volgorde, 1), 0);
   if n = 0 then return; end if;
+  execute aantal into k using s.onthul_volgorde[s.onthul_index + 1];
   if p_vooruit then
     if s.onthul_stap = 'naam' then
-      update public.sessies set onthul_stap = 'missie' where id = p_sessie;
+      update public.sessies set onthul_stap = 'missie', onthul_opdracht = 0 where id = p_sessie;
+    elsif s.onthul_opdracht < k - 1 then
+      update public.sessies set onthul_opdracht = onthul_opdracht + 1 where id = p_sessie;
     elsif s.onthul_index < n - 1 then
-      update public.sessies set onthul_stap = 'naam', onthul_index = onthul_index + 1 where id = p_sessie;
+      update public.sessies set onthul_stap = 'naam', onthul_index = onthul_index + 1, onthul_opdracht = 0 where id = p_sessie;
     end if;
   else
-    if s.onthul_stap = 'missie' then
+    if s.onthul_stap = 'missie' and s.onthul_opdracht > 0 then
+      update public.sessies set onthul_opdracht = onthul_opdracht - 1 where id = p_sessie;
+    elsif s.onthul_stap = 'missie' then
       update public.sessies set onthul_stap = 'naam' where id = p_sessie;
     elsif s.onthul_index > 0 then
-      update public.sessies set onthul_index = onthul_index - 1, onthul_stap = 'missie' where id = p_sessie;
+      execute aantal into k using s.onthul_volgorde[s.onthul_index];
+      update public.sessies set onthul_index = onthul_index - 1, onthul_stap = 'missie', onthul_opdracht = k - 1 where id = p_sessie;
     end if;
   end if;
+end $$;
+
+-- Host tikt op een tabblad (opdracht) van de huidige speler
+create or replace function public.onthul_naar(p_sessie uuid, p_opdracht int)
+returns void language plpgsql security definer set search_path = public as $$
+declare s public.sessies;
+begin
+  perform geheim.eis_host(p_sessie);
+  s := geheim.sessie_lock(p_sessie);
+  if s.status <> 'onthulling' then raise exception 'geen_onthulling'; end if;
+  update public.sessies set onthul_stap = 'missie',
+         onthul_opdracht = least(greatest(0, p_opdracht), greatest(0, (select count(*)::int - 1 from public.afgeronde_opdrachten
+                                                                        where speler_id = s.onthul_volgorde[s.onthul_index + 1])))
+   where id = p_sessie;
 end $$;
 
 create or replace function public.onthulling_data(p_sessie uuid)
@@ -1106,40 +1207,36 @@ begin
     select coalesce(json_agg(json_build_object(
       'speler_id', x.id,
       'naam', x.naam,
-      'tekst', geheim.ontsleutel(t.tekst_enc),
-      'uitleg', geheim.ontsleutel(t.uitleg_enc),
-      'moeilijkheid', t.moeilijkheid,
-      'voltooid', t.voltooid_op is not null,
-      'voltooid_op', t.voltooid_op,
-      'toegewezen_op', t.toegewezen_op,
-      'punten', case when t.voltooid_op is not null and not x.ontmaskerd then geheim.tijdpunten(t.toegewezen_op, t.voltooid_op) else 0 end,
-      'getuigen', (select coalesce(json_agg(g.naam order by g.volgnr), '[]') from public.spelers g where g.id = any(t.getuigen)),
-      'ontmaskerd', x.ontmaskerd,
+      'totaal', geheim.totaal(x.id),
+      'betrap_punten', x.punten_beschuldiging,
+      'joker_punten', x.punten_joker,
       'keer_verdacht', (select count(*) from public.beschuldigingen b where b.beschuldigde_id = x.id and b.status <> 'vervallen'),
-      -- W10: wie betrapte (eerste + wie het ook zag)
-      'betrapt_door', (select json_build_object('op', b.afgerond_op,
+      'opdrachten', (select coalesce(json_agg(json_build_object(
+          'id', a.id,
+          'tekst', geheim.ontsleutel(a.tekst_enc),
+          'uitkomst', a.uitkomst, 'uitkomst_orig', a.uitkomst_orig, 'reden', a.reden, 'oordeel', a.oordeel,
+          'punten', a.punten, 'punten_orig', a.punten_orig,
+          'toegewezen_op', a.toegewezen_op, 'afgerond_op', a.voltooid_op,
+          'minuten', floor(geheim.speelsec(p_sessie, a.toegewezen_op, a.voltooid_op) / 60),
+          'getuigen', (select coalesce(json_agg(g.naam order by g.volgnr), '[]') from public.spelers g where g.id = any(a.getuigen)),
+          'betrapt', (select json_build_object('op', b.afgerond_op,
                           'eerste', (select e.naam from public.spelers e where e.id = b.eerste_beschuldiger_id),
-                          'ook', (select coalesce(json_agg(e.naam order by d.tijdstip), '[]') from public.deelnames d
-                                    join public.spelers e on e.id = d.speler_id where d.beschuldiging_id = b.id and d.rol = 'meedoener'),
                           'punten', (select coalesce(json_agg(json_build_object('naam', e.naam, 'rol', d.rol, 'punten', d.punten) order by d.tijdstip), '[]')
                                        from public.deelnames d join public.spelers e on e.id = d.speler_id where d.beschuldiging_id = b.id))
-                         from public.beschuldigingen b where b.beschuldigde_id = x.id and b.status = 'toegegeven'
-                         order by b.afgerond_op desc limit 1),
-      'afgewezen', (select coalesce(json_agg(json_build_object(
-                        'id', b.id,
-                        'door', (select coalesce(json_agg(e.naam order by d.tijdstip), '[]') from public.deelnames d
-                                   join public.spelers e on e.id = d.speler_id where d.beschuldiging_id = b.id),
-                        'op', b.aangemaakt, 'door_host', b.door_host, 'toch_raak', b.toch_raak)
-                        order by b.aangemaakt), '[]'::json)
-                      from public.beschuldigingen b
-                     where b.beschuldigde_id = x.id and b.status = 'afgewezen'),
-      -- W7: eerder geflikte opdrachten van deze speler
-      'eerdere', (select coalesce(json_agg(json_build_object('tekst', geheim.ontsleutel(a.tekst_enc),
-                        'voltooid_op', a.voltooid_op, 'punten', a.punten,
-                        'toch_betrapt', exists (select 1 from public.beschuldigingen o where o.beschuldigde_id = x.id and o.toch_raak and o.missie_id = a.missie_id),
-                        'getuigen', (select coalesce(json_agg(g.naam), '[]') from public.spelers g where g.id = any(a.getuigen)))
-                        order by a.voltooid_op), '[]'::json)
-                    from public.afgeronde_opdrachten a where a.speler_id = x.id)
+                        from public.beschuldigingen b where b.id = a.beschuldiging_id),
+          'afgewezen', (select coalesce(json_agg(json_build_object('id', b.id, 'op', b.aangemaakt, 'door_host', b.door_host, 'toch_raak', b.toch_raak,
+                          'punten', (select coalesce(json_agg(json_build_object('naam', e.naam, 'rol', d.rol, 'punten', d.punten) order by d.tijdstip), '[]')
+                                       from public.deelnames d join public.spelers e on e.id = d.speler_id where d.beschuldiging_id = b.id))
+                          order by b.aangemaakt), '[]')
+                        from public.beschuldigingen b where b.beschuldigde_id = x.id and b.status = 'afgewezen' and b.missie_id = a.missie_id)
+        ) order by a.voltooid_op), '[]') from public.afgeronde_opdrachten a where a.speler_id = x.id),
+      -- afgewezen betrappingen op een opdracht die later met de joker is gewisseld
+      'los_afgewezen', (select coalesce(json_agg(json_build_object('id', b.id, 'op', b.aangemaakt, 'toch_raak', b.toch_raak,
+                          'punten', (select coalesce(json_agg(json_build_object('naam', e.naam, 'rol', d.rol, 'punten', d.punten) order by d.tijdstip), '[]')
+                                       from public.deelnames d join public.spelers e on e.id = d.speler_id where d.beschuldiging_id = b.id))
+                          order by b.aangemaakt), '[]')
+                        from public.beschuldigingen b where b.beschuldigde_id = x.id and b.status = 'afgewezen'
+                         and not exists (select 1 from public.afgeronde_opdrachten a where a.speler_id = x.id and a.missie_id = b.missie_id))
     ) order by x.volgnr), '[]'::json)
     from public.spelers x join public.toewijzingen t on t.speler_id = x.id
     where x.sessie_id = p_sessie and not x.verwijderd
@@ -1155,30 +1252,22 @@ begin
   perform geheim.eis_host(p_sessie);
   s := geheim.sessie_lock(p_sessie);
   if s.status <> 'onthulling' then raise exception 'geen_onthulling'; end if;
-  -- W11: punten per geflikte opdracht volgens tijd; de huidige opdracht telt niet als je erop betrapt bent
   update public.spelers x
-     set missie_punten = q.punten,
-         missie_gehaald = q.aantal > 0,
-         opdrachten_geflikt = q.aantal,
-         eindscore = x.punten_beschuldiging + q.punten
-    from (
-      select sp.id,
-             coalesce((select sum(a.punten) from public.afgeronde_opdrachten a where a.speler_id = sp.id), 0)
-             + case when t.voltooid_op is not null and not sp.ontmaskerd then geheim.tijdpunten(t.toegewezen_op, t.voltooid_op) else 0 end as punten,
-             (select count(*) from public.afgeronde_opdrachten a where a.speler_id = sp.id)
-             + case when t.voltooid_op is not null and not sp.ontmaskerd then 1 else 0 end as aantal
-        from public.spelers sp left join public.toewijzingen t on t.speler_id = sp.id
-       where sp.sessie_id = p_sessie
-    ) q
+     set missie_punten = q.p, opdrachten_geflikt = q.g, missie_gehaald = q.g > 0,
+         eindscore = x.punten_beschuldiging + x.punten_joker + q.p
+    from (select sp.id, coalesce(sum(a.punten), 0)::int as p, count(a.id) filter (where a.uitkomst = 'geflikt')::int as g
+            from public.spelers sp left join public.afgeronde_opdrachten a on a.speler_id = sp.id
+           where sp.sessie_id = p_sessie group by sp.id) q
    where q.id = x.id;
   update public.sessies set status = 'einde' where id = p_sessie;
 end $$;
 
 -- Host bij de onthulling: een "Mooi niet!" was toch raak (of dat terugdraaien).
 -- Betrappers krijgen dan de punten van een goede betrapping; de opdracht waarop het ging levert niets op.
+-- Host zet een "Mooi niet!" alsnog op raak: lieger -5 en de opdracht telt niet; betrappers rechtgezet (+6 / +2)
 create or replace function public.host_toch_raak(p_beschuldiging uuid, p_raak boolean default true)
 returns void language plpgsql security definer set search_path = public as $$
-declare b public.beschuldigingen; s public.sessies; d record; v_nieuw int;
+declare b public.beschuldigingen; s public.sessies; d record; v_nieuw int; a public.afgeronde_opdrachten;
 begin
   select * into b from public.beschuldigingen where id = p_beschuldiging;
   if not found then raise exception 'onbekend'; end if;
@@ -1188,24 +1277,41 @@ begin
   select * into b from public.beschuldigingen where id = p_beschuldiging for update;
   if b.status <> 'afgewezen' or b.toch_raak = p_raak then return; end if;
   for d in select * from public.deelnames where beschuldiging_id = b.id loop
-    v_nieuw := case when p_raak then geheim.betrap_punten(d.rol, true, d.speler_id, d.sessie_id, b.id)
-                    else case d.rol when 'eerste' then -2 else -1 end end;
+    v_nieuw := geheim.betrap_punten(d.rol, p_raak, d.speler_id, d.sessie_id, b.id);
     update public.spelers set punten_beschuldiging = punten_beschuldiging - d.punten + v_nieuw where id = d.speler_id;
     update public.deelnames set punten = v_nieuw where beschuldiging_id = d.beschuldiging_id and speler_id = d.speler_id;
   end loop;
   update public.beschuldigingen set toch_raak = p_raak where id = b.id;
-  -- de opdracht waarop het ging: eerder geflikt -> 0 punten; de huidige -> telt als betrapt
-  if exists (select 1 from public.afgeronde_opdrachten a where a.speler_id = b.beschuldigde_id and a.missie_id = b.missie_id) then
-    update public.afgeronde_opdrachten a
-       set punten = case when p_raak then 0 else geheim.tijdpunten(a.toegewezen_op, a.voltooid_op) end
-     where a.speler_id = b.beschuldigde_id and a.missie_id = b.missie_id;
-  else
-    update public.spelers x
-       set ontmaskerd = p_raak or exists (select 1 from public.beschuldigingen o where o.beschuldigde_id = x.id and o.id <> b.id
-                                                    and (o.status = 'toegegeven' or o.toch_raak) and o.missie_id is not distinct from b.missie_id),
-           ontmaskerd_op = case when p_raak then coalesce(x.ontmaskerd_op, now()) else x.ontmaskerd_op end
-     where x.id = b.beschuldigde_id;
+  select * into a from public.afgeronde_opdrachten
+   where speler_id = b.beschuldigde_id and missie_id = b.missie_id order by voltooid_op desc limit 1;
+  if a.id is null then
+    update public.spelers set punten_beschuldiging = punten_beschuldiging + case when p_raak then -5 else 5 end where id = b.beschuldigde_id;
+  elsif p_raak then
+    update public.afgeronde_opdrachten set uitkomst = 'gelogen', punten = -5 where id = a.id;
+  elsif not exists (select 1 from public.beschuldigingen o where o.beschuldigde_id = b.beschuldigde_id and o.missie_id = b.missie_id and o.toch_raak) then
+    update public.afgeronde_opdrachten
+       set uitkomst = uitkomst_orig,
+           punten = case when uitkomst_orig = 'kan_niet' and oordeel = 'onterecht' then -3 else punten_orig end
+     where id = a.id;
   end if;
+  update public.sessies set onthul_versie = onthul_versie + 1 where id = b.sessie_id;
+end $$;
+
+-- Host beoordeelt een Kan niet bij de onthulling: onterecht kost 3 punten (W21)
+create or replace function public.host_kan_niet(p_opdracht uuid, p_onterecht boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare a public.afgeronde_opdrachten; s public.sessies;
+begin
+  select * into a from public.afgeronde_opdrachten where id = p_opdracht;
+  if not found or a.uitkomst_orig <> 'kan_niet' then raise exception 'onbekend'; end if;
+  perform geheim.eis_host(a.sessie_id);
+  s := geheim.sessie_lock(a.sessie_id);
+  if s.status <> 'onthulling' then raise exception 'geen_onthulling'; end if;
+  update public.afgeronde_opdrachten
+     set oordeel = case when p_onterecht then 'onterecht' else 'terecht' end,
+         punten = case when uitkomst = 'gelogen' then punten when p_onterecht then -3 else 0 end
+   where id = p_opdracht;
+  update public.sessies set onthul_versie = onthul_versie + 1 where id = a.sessie_id;
 end $$;
 
 -- W12: nog een ronde met dezelfde spelers. Uitgedeelde opdrachten komen niet terug.
@@ -1263,6 +1369,17 @@ begin
   return r;
 end $$;
 
+-- Beperkingen (W15): alleen de server kent ze; ze gelden voor je eigen opdrachten en als doelwit
+create or replace function public.zet_beperkingen(p_sessie uuid, p_beperkingen text[])
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.spelers;
+begin
+  v := geheim.echte_ik(p_sessie);
+  insert into public.profielen (speler_id, beperkingen)
+  values (v.id, array(select distinct x from unnest(coalesce(p_beperkingen, '{}')) x where x in ('eten', 'drinken', 'reiken', 'bord')))
+  on conflict (speler_id) do update set beperkingen = excluded.beperkingen;
+end $$;
+
 -- Profiel: man/vrouw en avatar. In testmodus krijgen de nepspelers er ook een.
 create or replace function public.zet_profiel(p_sessie uuid, p_geslacht text, p_avatar int)
 returns void language plpgsql security definer set search_path = public as $$
@@ -1295,6 +1412,27 @@ begin
 end $$;
 
 -- W5: de betrapte krijgt elke 15 seconden een trilmelding tot hij kiest (via pg_cron)
+create or replace function geheim.wacht_klaar(p_speler uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare sp public.spelers; t public.toewijzingen;
+begin
+  select * into sp from public.spelers where id = p_speler for update;
+  if sp.opdracht_status <> 'wacht' then return; end if;
+  select * into t from public.toewijzingen where speler_id = p_speler;
+  if t.wacht_tot > now() or (select status from public.sessies where id = sp.sessie_id) <> 'spel' then return; end if;
+  if geheim.laatste10(sp.sessie_id) then
+    update public.spelers set opdracht_status = 'klaar' where id = p_speler; return;
+  end if;
+  begin
+    perform geheim.wijs_toe(p_speler);
+  exception when others then
+    update public.spelers set opdracht_status = 'klaar' where id = p_speler; return;
+  end;
+  perform geheim.push(sp.sessie_id, array[p_speler], jsonb_build_object(
+    'titel', 'Je hebt een nieuwe opdracht', 'tekst', 'Je bent weer in het spel. Open de app en houd je dossier vast om hem te lezen.',
+    'tag', 'nieuw-' || p_speler, 'soort', 'nieuw'));
+end $$;
+
 create or replace function geheim.herinner() returns void
 language plpgsql security definer set search_path = public as $$
 declare b record;
@@ -1308,6 +1446,16 @@ begin
     perform geheim.push(b.sessie_id, array[b.beschuldigde_id], jsonb_build_object(
       'titel', 'Je bent nog betrapt?!', 'tekst', coalesce(b.door, 'Iemand') || ' wacht op je antwoord: Je hebt me! of Mooi niet!',
       'tag', 'betrapt-' || b.id, 'soort', 'herinnering'));
+  end loop;
+  -- W17: nieuwe opdracht na de minuut wachten
+  for b in select x.id from public.spelers x join public.toewijzingen t on t.speler_id = x.id join public.sessies ss on ss.id = x.sessie_id
+            where x.opdracht_status = 'wacht' and t.wacht_tot <= now() and ss.status = 'spel' loop
+    perform geheim.wacht_klaar(b.id);
+  end loop;
+  -- W8: na 45 minuten is het spel uit, ook als niemand de app open heeft
+  for b in select id from public.sessies where status = 'spel' and gestart_op < now() - interval '45 minutes' loop
+    perform geheim.sessie_lock(b.id);
+    perform geheim.beeindig(b.id);
   end loop;
 end $$;
 
@@ -1354,7 +1502,7 @@ create or replace function public.beheer_import(p_token text, p_missies jsonb, p
                                                 p_vervangen boolean default false)
 returns json language plpgsql security definer set search_path = public as $$
 declare e jsonb; i int := 0; v_ok int := 0; v_fouten jsonb := '[]'; v_id text; v_tekst text;
-        v_moeil int; v_vereist text[]; v_doelwit boolean; v_leeftijd text; v_m text;
+        v_moeil int; v_vereist text[]; v_doelwit boolean; v_leeftijd text; v_m text; v_bep text[];
 begin
   perform geheim.eis_token(p_token);
   if jsonb_typeof(p_missies) <> 'array' then raise exception 'geen_lijst'; end if;
@@ -1390,11 +1538,15 @@ begin
                      else false end
                    or position('{doelwit}' in v_tekst) > 0;
 
+      v_bep := case jsonb_typeof(e->'beperking')
+                 when 'array' then array(select lower(trim(x)) from jsonb_array_elements_text(e->'beperking') x where trim(x) <> '')
+                 when 'string' then array(select lower(trim(x)) from regexp_split_to_table(e->>'beperking', '[,;/ ]+') x where trim(x) <> '')
+                 else '{}' end;
       v_leeftijd := lower(coalesce(nullif(trim(e->>'leeftijd'), ''), 'iedereen'));
       v_leeftijd := case when v_leeftijd like '%18%' then '18+' when v_leeftijd like 'kid%' or v_leeftijd like 'kind%' then 'kids' else 'iedereen' end;
 
       insert into geheim.missies (id, tekst_enc, uitleg_enc, categorie, soort, familie, moeilijkheid, thema,
-                                  doelwit, heeft_woord, vereist, leeftijd, getal_min, getal_max)
+                                  doelwit, heeft_woord, vereist, leeftijd, getal_min, getal_max, beperking)
       values (v_id, geheim.versleutel(v_tekst), geheim.versleutel(nullif(trim(e->>'uitleg'), '')),
               lower(coalesce(nullif(trim(e->>'categorie'), ''), 'overig')),
               case when lower(trim(e->>'soort')) in ('praten', 'sturen', 'doen') then lower(trim(e->>'soort'))
@@ -1405,12 +1557,12 @@ begin
               v_doelwit,
               position('{woord}' in v_tekst) > 0,
               v_vereist, v_leeftijd,
-              coalesce((e->>'getal_min')::int, 2), coalesce((e->>'getal_max')::int, 5))
+              coalesce((e->>'getal_min')::int, 2), coalesce((e->>'getal_max')::int, 5), v_bep)
       on conflict (id) do update set
         tekst_enc = excluded.tekst_enc, uitleg_enc = excluded.uitleg_enc, categorie = excluded.categorie, soort = excluded.soort,
         familie = excluded.familie, moeilijkheid = excluded.moeilijkheid, thema = excluded.thema,
         doelwit = excluded.doelwit, heeft_woord = excluded.heeft_woord, vereist = excluded.vereist,
-        leeftijd = excluded.leeftijd, getal_min = excluded.getal_min, getal_max = excluded.getal_max,
+        leeftijd = excluded.leeftijd, getal_min = excluded.getal_min, getal_max = excluded.getal_max, beperking = excluded.beperking,
         geimporteerd = now();
       v_ok := v_ok + 1;
     exception when others then
@@ -1444,7 +1596,7 @@ begin
   foreach f in array array[
     'maak_sessie(text,text,text,text,text[],boolean,text[])', 'join_sessie(text,text,text)',
     'overname_check(uuid)', 'host_overname(uuid,boolean)', 'start_spel(uuid)', 'mijn_missie(uuid)',
-    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
+    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'kan_niet(uuid,text)', 'host_kan_niet(uuid,boolean)', 'zet_beperkingen(uuid,text[])', 'onthul_naar(uuid,integer)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
     'reageer(uuid,boolean)', 'host_sluit_beschuldiging(uuid)', 'host_verwijder(uuid)', 'host_extra_joker(uuid)',
     'host_melding_weg(uuid)', 'ping(uuid)', 'beeindig_spel(uuid)', 'onthul_stap(uuid,boolean)',
     'onthulling_data(uuid)', 'naar_scorebord(uuid)', 'is_lid(uuid)',

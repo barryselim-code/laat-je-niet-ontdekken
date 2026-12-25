@@ -4,7 +4,7 @@ const SUPABASE_ESM = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/
 const HOST_SLUIT = 120;    // host kan een betrapping zonder antwoord na 2 minuten sluiten
 const SPELDUUR = 45 * 60 * 1000;   // W8: een spel duurt maximaal 45 minuten
 const HERINNER = 15000;    // W5: betrapte trilt elke 15 s tot hij kiest
-const LEESTIJD = 5000;     // missie verdwijnt na 5 s vasthouden
+const LAATSTE10 = 10 * 60 * 1000;   // W18: laatste 10 minuten
 const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
@@ -15,7 +15,7 @@ const S = {
   sid: null, sessie: null, spelers: [], besch: [], deel: [], overnames: [], bevestig: null,
   missie: null, onthulling: null, tab: 'missie', offset: 0,
   sheet: null, toasts: [], uitslag: null, gezien: new Set(), eersteLaad: true,
-  vasthouden: false, renderWacht: false, uitlegStap: 0, envelop: 'dicht', overname: null, installPrompt: null,
+  vasthouden: false, renderWacht: false, missieOp: 0, briefje: null, nieuwMelding: false, uitlegStap: 0, envelop: 'dicht', overname: null, installPrompt: null,
 };
 
 // ---------- hulpjes ----------
@@ -38,8 +38,19 @@ const isHost = () => S.sessie && ik() && S.sessie.host_id === ik().id;
 const echteHost = () => !!S.sessie && (testEigenaar() || S.sessie.host_id === echteIk()?.id);
 const actief = () => S.spelers.filter((p) => !p.verwijderd);
 const speltijdEind = () => (S.sessie?.gestart_op ? new Date(S.sessie.gestart_op).getTime() + SPELDUUR : null);
-// W11: punten volgens hoe snel je je opdracht flikt (gelijk aan geheim.tijdpunten in de database)
-const tijdpunten = (van, tot) => { const m = Math.floor((tot - van) / 60000); return m <= 10 ? 10 : m <= 20 ? 8 : m <= 30 ? 6 : m <= 40 ? 5 : 4; };
+// Puntentabel ronde 2 (gelijk aan geheim.opdrachtpunten): 0-5 min +8, 6-10 +7, 11-15 +6, 16-20 +5, later +4
+const punten8 = (sec) => (sec <= 300 ? 8 : sec <= 600 ? 7 : sec <= 900 ? 6 : sec <= 1200 ? 5 : 4);
+// Seconden aan je opdracht gewerkt; de klok staat stil zolang er een betrapping loopt
+function missieSec() {
+  const m = S.missie; if (!m?.toegewezen_op) return 0;
+  const tot = openBesch().length ? (S.missieOp || nu()) : nu();
+  return Math.max(0, (tot - new Date(m.toegewezen_op).getTime()) / 1000 - (m.pauze_sec || 0));
+}
+const laatste10 = () => { const e = speltijdEind(); return !!e && e - nu() <= LAATSTE10; };
+// Animatie alleen de eerste keer dat iets in beeld komt (de app tekent het scherm vaak opnieuw)
+const eenmaal = (k) => { if (eenmaal.gezien.has(k)) return ''; eenmaal.gezien.add(k); return 'anim1'; };
+eenmaal.gezien = new Set();
+const fmtPt = (n) => (n > 0 ? '+' + n : n < 0 ? '−' + Math.abs(n) : '0');
 const deelnemers = (bid) => S.deel.filter((d) => d.beschuldiging_id === bid).sort((a, b) => new Date(a.tijdstip) - new Date(b.tijdstip));
 const doetMee = (bid) => !!ik() && S.deel.some((d) => d.beschuldiging_id === bid && d.speler_id === ik().id);
 const openBesch = () => S.besch.filter((b) => b.status === 'open');
@@ -48,7 +59,7 @@ const tijd = (t) => t ? new Date(t).toLocaleTimeString('nl-NL', { hour: '2-digit
 const namenLijst = (arr) => arr.length <= 1 ? (arr[0] || '') : arr.slice(0, -1).join(', ') + ' en ' + arr[arr.length - 1];
 const MOEIL = ['', 'Makkelijk', 'Normaal', 'Moeilijk'];
 const RISICO = ['', 'LAAG', 'MIDDEL', 'HOOG'];
-const dossierNr = (id) => String(1000 + (parseInt(String(id || '0').replace(/[^0-9a-f]/gi, '').slice(0, 7) || '0', 16) % 9000));
+const dossierNr = (id, n = 0) => String(1000 + ((parseInt(String(id || '0').replace(/[^0-9a-f]/gi, '').slice(0, 7) || '0', 16) + n) % 9000));
 const risico = (n, w = 34, h = 10) => `<span class="risico" role="img" aria-label="Risico: ${(RISICO[n] || '').toLowerCase()}">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'aan' : ''}" style="width:${w}px;height:${h}px"></i>`).join('')}</span>`;
 const CLIP = '<svg class="ds-clip" width="26" height="64" viewBox="0 0 26 64" aria-hidden="true"><path d="M8 8 V50 a5 5 0 0 0 10 0 V12 a8 8 0 0 0 -16 0 V46" fill="none" stroke="#8C877C" stroke-width="2.6" stroke-linecap="round"/></svg>';
 const STEMPELKLEUR = { GEFLIKT: '#2F7D52', BETRAPT: '#C2372C', ONGEZIEN: '#2F4F9A' };
@@ -120,7 +131,7 @@ const FOUTEN = {
   al_ontmaskerd: 'Deze speler is al betrapt.',
   nog_wachten: 'Nog even wachten.',
   niet_voltooid: 'Flik eerst je huidige opdracht.',
-  eerst_reageren: 'Je bent betrapt: kies eerst Je hebt me! of Mooi niet!',
+  eerst_reageren: 'Er loopt een betrapping tegen jou: kies eerst Je hebt me! of Mooi niet!',
   spel_loopt_nog: 'Het spel loopt nog.',
   ongeldig_abonnement: 'Meldingen konden niet worden aangezet.',
   al_afgerond: 'Deze betrapping is al afgerond.',
@@ -135,6 +146,10 @@ const FOUTEN = {
   host_niet_verwijderen: 'De host kan zichzelf niet verwijderen.',
   niet_beschuldigd: 'Deze betrapping gaat niet over jou.',
   onbekend: 'Niet gevonden.',
+  geen_opdracht: 'Die speler heeft nu geen opdracht. Even wachten.',
+  laatste10: 'In de laatste 10 minuten kun je niet meer wisselen.',
+  niet_meer: 'Dat kan niet meer.',
+  ongeldige_reden: 'Kies een reden.',
 };
 function foutTekst(e) {
   const m = String(e?.message || e || '');
@@ -202,7 +217,7 @@ const LOGO = `<svg class="logo" viewBox="0 0 100 100" role="img" aria-label="Log
 // ---------- render ----------
 function render() {
   if (S.vasthouden || S.envAnim) { S.renderWacht = true; return; }
-  const views = { laden: vLaden, home: vHome, nieuw: () => vNieuw(false), test: () => vNieuw(true), deelnemen: vDeelnemen, speluitleg: vSpeluitleg, overname: vOvernameWacht, sessie: vSessie, weg: vWeg };
+  const views = { laden: vLaden, home: vHome, nieuw: () => vNieuw(false), test: () => vNieuw(true), deelnemen: vDeelnemen, speluitleg: vSpeluitleg, profiel: vProfiel, overname: vOvernameWacht, sessie: vSessie, weg: vWeg };
   const ae = document.activeElement, focusId = ae && ae.id;
   const sel = focusId && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
   const html = S.gesloten ? vGesloten() : (['home', 'deelnemen'].includes(S.view) && startScherm()) || (views[S.view] || vHome)();
@@ -316,58 +331,59 @@ function vWeg() {
     <button class="btn rood" data-a="naar-home" style="max-width:280px">Naar het begin</button></div></main>`;
 }
 
-const PUNTEN = [['Opdracht geflikt binnen 10 min', '+10'], ['… binnen 20 min', '+8'], ['… binnen 30 min', '+6'], ['… binnen 40 min', '+5'], ['… daarna', '+4'],
-  ['Jij riep Betrapt!, klopt', '+5'], ['Jij zag het ook!, klopt', '+2'], ['Jij riep Betrapt!, klopt niet', '−2 (elke volgende keer 1 meer, tot −5)'],
-  ['Jij zag het ook!, klopt niet', '−1'], ['Betrapt op je opdracht', '0 voor die opdracht']];
-// W14: wat niet mag, met de reden erbij
-const VERBODEN = [
-  ['Nepopdrachten doen om anderen op het verkeerde been te zetten', 'dan klopt geen enkele betrapping meer en wordt raden zinloos.'],
-  ['Op elkaars scherm kijken', 'je opdracht is alleen voor jou; wie meekijkt, maakt het spel kapot.'],
-  ['Vertellen wat je opdracht is zonder dat je terecht betrapt bent', 'dan kan niemand je meer eerlijk betrappen.'],
-  ['Bewust saboteren, zoals dingen van tafel halen', 'iedereen moet zijn opdracht kunnen doen.'],
-  ['Je opdracht uitvoeren tijdens een Betrapt!-discussie', 'dan let iedereen op het gesprek en is het geen kunst meer.'],
-];
-const verbodenLijst = () => `<ul class="verboden">${VERBODEN.map(([a, b]) => `<li><b>${a}</b>: ${b}</li>`).join('')}</ul>`;
-// Puntenstelsel (gelijk aan de database): tijdstaffel en betrap-punten
-const TIJDSTAFFEL = [['10', '0–10 min'], ['8', '11–20'], ['6', '21–30'], ['5', '31–40'], ['4', 'later']];
-const BETRAPPUNTEN = [['Jij riep als eerste Betrapt! en het klopt', '+5', 'plus'], ['Jij zag het ook en het klopt', '+2', 'plus'],
-  ['Jij riep als eerste Betrapt! en het klopt niet', '−2', 'min'], ['… en daarna elke foute Betrapt! 1 meer', 'tot −5', 'min'],
-  ['Jij zag het ook en het klopt niet', '−1', 'min'], ['Jij bent betrapt', '0 voor die opdracht', 'nul']];
+// Puntentabel (gelijk aan de database), feedback ronde 2
+const TIJDSTAFFEL = [['+8', '0–5 min'], ['+7', '6–10'], ['+6', '11–15'], ['+5', '16–20'], ['+4', 'later']];
+const BETRAPPUNTEN = [['Jij riep als eerste Betrapt! en het klopt', '+6', 'plus'], ['Jij zag het ook en het klopt', '+2', 'plus'],
+  ['Jij riep als eerste Betrapt! en het klopt niet', '−3', 'min'], ['Jij zag het ook en het klopt niet', '−2', 'min'],
+  ['Jij bent betrapt', '−5', 'min'], ['Je opdracht is niet af als de tijd om is', '−3', 'min']];
+const ALLEPUNTEN = [...BETRAPPUNTEN.slice(0, 5), ['Je zei Mooi niet!, maar het klopte wel', '−5', 'min'], BETRAPPUNTEN[5],
+  ['Andere opdracht: de eerste keer van de avond', '0', 'nul'], ['Andere opdracht: elke keer daarna', '−1', 'min'],
+  ['Kan niet, met een goede reden', '0', 'nul'], ['Kan niet, maar de host vindt het onzin', '−3', 'min']];
 const DOE_VERBODEN = [
-  ['Nepopdrachten doen', 'Expres iets geks doen om anderen op het verkeerde spoor te zetten maakt betrappen een gok. Het spel draait om echte opdrachten.'],
-  ['Op elkaars scherm kijken', 'Je opdracht is alleen voor jou. Wie meekijkt, weet het antwoord al en verpest het voor de ander.'],
-  ['Je opdracht verklappen', 'Vertel pas wat je opdracht is als je terecht betrapt bent. Anders weet de hele tafel het zonder dat iemand het heeft verdiend.'],
-  ['Bewust saboteren', 'Dingen van tafel halen of iemand expres dwarszitten zodat zijn opdracht niet lukt, is geen spel meer maar pesten.'],
-  ['Je opdracht doen tijdens een betrapping', 'Als iedereen even op één persoon let, is het te makkelijk om ongezien je eigen opdracht te doen. Wacht tot de rust terug is.'],
+  ['Nep doen', 'Expres iets geks doen om de rest op een dwaalspoor te zetten. Dan wordt betrappen een gok.'],
+  ['Op elkaars scherm kijken', 'Je opdracht is alleen voor jou. Wie meekijkt, weet het antwoord al.'],
+  ['Je opdracht verklappen', 'Pas vertellen als je terecht betrapt bent. Anders weet de tafel het zonder dat iemand het verdiende.'],
+  ['Iemand dwarszitten', 'Expres zorgen dat de opdracht van een ander niet lukt, bijvoorbeeld door iets van tafel te halen.'],
+  ['Doorwerken tijdens een betrapping', 'Dan kijkt iedereen naar één persoon. Wacht tot het weer rustig is; je klok staat toch stil.'],
 ];
-const staffelHtml = () => `<div class="staffel">${TIJDSTAFFEL.map(([p, m]) => `<div><b>${p}</b><span>${m}</span></div>`).join('')}</div>`;
-const betrapTabel = () => `<div class="ptabel">${BETRAPPUNTEN.map(([a, b, k]) => `<div><span>${a}</span><b class="${k}">${b}</b></div>`).join('')}</div>`;
+const staffelHtml = () => `<div class="staffel">${TIJDSTAFFEL.map(([p, m], i) => `<div class="${i === 0 ? 'top' : ''}"><b>${p}</b><span>${m}</span></div>`).join('')}</div>`;
+const betrapTabel = (rijen = BETRAPPUNTEN) => `<div class="ptabel">${rijen.map(([a, b, k]) => `<div><span>${a}</span><b class="${k}">${b}</b></div>`).join('')}</div>`;
 
 function vSpeluitleg() {
   const stappen = [
-    ['Lees je dossier.', 'Houd het vast om je opdracht te zien. Bevalt hij niet? In de eerste 10 minuten mag je hem één keer ruilen.'],
-    ['Flik het stiekem.', 'Gelukt zonder dat iemand iets merkte? Tik op Geflikt! en kies wie het zagen gebeuren. Daarna mag je een nieuwe opdracht pakken.'],
-    ['Betrap de anderen.', 'Zie je iemand bezig? Tik op Betrapt! onder zijn naam en zeg hardop wat je denkt dat hij doet. Wie het ook zag, tikt op Ik zag het ook!'],
-    ['Eerlijk antwoorden.', 'Ben jij betrapt? Kies Je hebt me! of Mooi niet!. Bij de onthulling ziet iedereen je echte opdracht, dus liegen valt op. De host kan een Mooi niet! dan alsnog op Betrapt! zetten.'],
-    ['De onthulling.', 'Na 45 minuten, of zodra iedereen betrapt is, gaan alle dossiers open. De host kan het spel ook eerder stoppen.'],
+    ['Je krijgt een opdracht.', 'Iets kleins wat je aan tafel moet doen of zeggen, zonder dat het opvalt. Houd de strook onder je dossier vast om hem te lezen. Laat je los, dan gaat het dossier weer dicht.'],
+    ['Gelukt? Geflikt!', 'Druk op Geflikt! en tik aan wie het zagen gebeuren. Je krijgt meteen een nieuwe opdracht. Hoe sneller je er een flikt, hoe meer hij oplevert.'],
+    ['Zie je iemand bezig?', 'Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet. Zag jij het ook? Druk dan op Ik zag het ook! als de melding binnenkomt.'],
+    ['Betrapt? Eerlijk zijn.', 'Wie betrapt wordt, kiest zelf: Je hebt me! of Mooi niet!. Had de ander gelijk, dan kost het je 5 punten. Na een minuut krijg je een nieuwe opdracht en speel je gewoon verder.'],
+    ['Na 45 minuten: de onthulling.', 'Alle dossiers gaan open. Iedereen ziet alle opdrachten, wie wie betrapte en elke keer dat iemand Mooi niet! zei. Wie loog, wordt alsnog gepakt.'],
   ];
   return `<main class="screen">
     <div class="kop-terug"><button class="iconbtn" data-a="speluitleg-terug" aria-label="Sluiten">${I.terug}</button></div>
     <article class="speluitleg">
+      <span class="typ" style="font-size:12px;letter-spacing:1px;color:#B9AC92">DOSSIER 0000 · SPELREGELS</span>
       <h1>Zo speel je Betrapt!</h1>
-      <p>Iedereen aan tafel krijgt een geheime opdracht: iets wat je moet doen of zeggen. Doe het zonder dat iemand het doorheeft, dan scoor je punten. Zie je een ander iets vreemds doen? Roep hem eruit. Wie aan het eind de meeste punten heeft, is de sluwste van de tafel.</p>
-      <h2>Zo gaat een ronde</h2>
+      <div class="doel"><span class="typ k">HET DOEL</span><b>Als de 45 minuten om zijn, heb jij de meeste punten.</b>
+        <span>Daar zijn twee wegen naartoe: stiekem je geheime opdrachten uitvoeren, en de anderen betrappen als zij met die van hen bezig zijn. Je kunt dus ook winnen als je zelf niet zo snel bent, zolang je goed oplet.</span></div>
+      <h2>Zo gaat een avond</h2>
       <ol class="stappen">${stappen.map(([k, t], i) => `<li><span class="nr">${i + 1}</span><span><b>${k}</b> ${t}</span></li>`).join('')}</ol>
       <h2>Wanneer ben je echt betrapt?</h2>
       <p>Als iemand de kern van je opdracht raadt. Het hoeft niet woord voor woord te kloppen.</p>
       <div class="vb"><span>Opdracht: “Leg mes en vork omgewisseld tot het eerste gerecht op je bord ligt.”</span><span>Iemand zegt: “Jouw vork ligt aan de verkeerde kant!” Dan ben je betrapt.</span></div>
+      <h2>Lukt je opdracht niet?</h2>
+      <p><b>Kan niet.</b> Staat wat je nodig hebt niet op tafel, is het moment voorbij of past de opdracht niet bij je profiel? Druk op Kan niet en kies waarom. Je krijgt meteen een andere, en dat kost niks. Niemand krijgt er een melding van. Bij de onthulling ziet de host je reden. Vindt hij hem onzin, dan kost het je 3 punten.</p>
+      <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. De eerste keer van de avond is gratis, daarna kost elke wissel 1 punt.</p>
+      <p>Loopt er net een betrapping tegen jou? Dan kun je niet wisselen. Eerst kiezen: Je hebt me! of Mooi niet!.</p>
+      <h2>De laatste 10 minuten</h2>
+      <p>Zie je de timer rood worden? Dan zijn de laatste 10 minuten begonnen. Er komen geen nieuwe opdrachten meer bij en wisselen kan niet meer. Een opdracht die aan het eind nog openstaat kost 3 punten. Flik hem dus nog snel, of druk op Kan niet als hij echt niet lukt. Betrappen kan tot de laatste seconde.</p>
       <h2>Punten</h2>
-      <p>Hoe sneller je je opdracht flikt, hoe meer hij waard is. De tijd loopt vanaf het moment dat je hem kreeg.</p>
+      <p>Elke opdracht is evenveel waard. Wat telt is hoe snel je hem flikt, gerekend vanaf het moment dat je hem kreeg.</p>
       ${staffelHtml()}
-      <p>Betrappen levert punten op als je gelijk hebt. Gokken kost punten, en hoe vaker je mis zit, hoe meer.</p>
-      ${betrapTabel()}
+      ${betrapTabel(ALLEPUNTEN)}
+      <p>Tijdens een betrapping staat ieders klok stil. Een lange discussie kost je dus geen punten.</p>
+      <p>Zei iemand Mooi niet! terwijl het wel klopte? Bij de onthulling wordt dat rechtgezet: wie betrapte of meedeed, krijgt alsnog de punten alsof het meteen goed was gegaan.</p>
       <h2>Niet toegestaan</h2>
       <div class="verboden">${DOE_VERBODEN.map(([w, r]) => `<div><b>${w}</b><span>${r}</span></div>`).join('')}</div>
+      <div class="wel-prima"><b>Wel prima</b><span>Een foto op je eigen telefoon laten zien of even iets opzoeken. Dat is geen meekijken.</span></div>
     </article></main>`;
 }
 
@@ -386,11 +402,32 @@ function vSessie() {
 
 // Toestemmingsschermen bij het openen van de app, vóór je een avond start of aanschuift.
 // Meldingen alleen als ze uit staan; geluid elke keer, tenzij 'niet meer tonen' is aangevinkt.
-const START = { meldingen: false, geluid: false };
+const START = { meldingen: false, geluid: false, profiel: false };
 function startScherm() {
   if (!START.meldingen && pushKan() && Notification.permission !== 'granted') return vToestemming();
   if (!START.geluid && !ls.get('geluid.verberg')) return vGeluidVraag();
+  if (!START.profiel && !ls.get('profiel.gezien')) return vProfiel(true);
   return '';
+}
+// D13: beperkingen (W15), alleen voor jou; onthouden op deze telefoon
+const BEPERKINGEN = [['eten', 'Ik eet niet mee', 'Geen opdrachten met eten.'], ['drinken', 'Ik heb geen drankje', 'Geen opdrachten met je glas.'],
+  ['reiken', 'Reiken of spullen verplaatsen lukt me niet goed', 'Niets over tafel aangeven, schuiven of bij iemand neerleggen.'],
+  ['bord', 'Liever niemand aan mijn bord', 'Anderen krijgen geen opdracht waarbij ze aan jouw eten komen.']];
+function vProfiel(start) {
+  const mijn = ls.get('beperkingen', []) || [];
+  return `<main class="screen licht profiel-scherm">
+    <div class="kop-terug" style="justify-content:space-between"><span class="pf-stempel">ALLEEN VOOR JOU</span>${start ? `<button class="btn ghost klein" style="width:auto" data-a="profiel-klaar">Overslaan</button>` : `<button class="iconbtn" data-a="profiel-klaar" aria-label="Terug">${I.terug}</button>`}</div>
+    <div class="body">
+      <h1 class="titel-serif" style="color:var(--kerstrood)">Waar moeten we rekening mee houden?</h1>
+      <p class="pf-p">Vink aan wat voor jou geldt. Je krijgt dan geen opdrachten die daar niet bij passen, en niemand krijgt een opdracht waarbij dat met jou moet. Niemand anders ziet wat je hier aanvinkt.</p>
+      <div class="pf-lijst">${BEPERKINGEN.map(([k, t, u]) => `<button class="pf-rij" role="checkbox" aria-checked="${mijn.includes(k)}" data-a="beperking" data-val="${k}"><span class="pf-vink">${mijn.includes(k) ? I.vink : ''}</span><span><b>${t}</b><small>${u}</small></span></button>`).join('')}</div>
+      <p class="pf-noot">Onthouden op deze telefoon. Aanpassen kan altijd via het menu (⋯).</p>
+    </div>
+    <div class="foot"><button class="btn rood" data-a="profiel-klaar">${start ? 'Klaar, naar de tafel' : 'Klaar'}</button></div></main>`;
+}
+async function zetBeperkingen(sid) {
+  if (!sid) return;
+  try { await rpc('zet_beperkingen', { p_sessie: sid, p_beperkingen: ls.get('beperkingen', []) || [] }); } catch (e) { console.warn('beperkingen', e); }
 }
 function vToestemming() {
   if (Notification.permission === 'denied') return `<main class="screen licht toestemming">
@@ -475,20 +512,21 @@ function vUitleg() {
   let inhoud = '', knop = '';
   if (i === 0) {
     inhoud = `${kicker}${h1('Zo speel je Betrapt!')}
-      <p class="uitleg-p">Iedereen aan tafel krijgt een geheime opdracht. Voer hem uit zonder dat iemand het doorheeft. Ondertussen let je goed op de anderen, want zij zijn ook stiekem bezig.</p>
-      <div class="uitleg-kaarten">${kaart(I.map, 'Doe je opdracht stiekem', 'Gelukt zonder dat iemand het zag? Dan scoor je punten.')}
-        ${kaart(I.oog, 'Betrap de anderen', 'Zie je iemand iets vreemds doen? Dan roep je Betrapt! en druk je op de knop.')}
-        ${kaart(I.klok, '45 minuten', 'Daarna gaan alle dossiers open. Degene met de meeste punten wint.')}</div>`;
+      <p class="uitleg-p"><b>Het doel:</b> na 45 minuten de meeste punten hebben. Je krijgt geheime opdrachten die je stiekem aan tafel uitvoert, en ondertussen probeer je de anderen te betrappen. Zij zijn namelijk ook bezig.</p>
+      <div class="uitleg-kaarten">${kaart(I.map, 'Stiekem je opdracht doen', 'Lukt het zonder dat iemand iets doorheeft? Dan krijg je punten, en meteen een nieuwe opdracht.')}
+        ${kaart(I.oog, 'De anderen betrappen', 'Zie je iemand iets vreemds doen? Dan roep je Betrapt! en druk je op de knop. Ook zo win je punten.')}
+        ${kaart(I.klok, '45 minuten', 'In de laatste 10 komen er geen nieuwe opdrachten meer bij. Daarna gaan alle dossiers open. Degene met de meeste punten wint.')}</div>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: je opdracht</button>`;
   } else if (i === 1) {
     inhoud = `${kicker}${h1('Je opdracht')}
       <div class="mock"><div class="vak ds-mock"><span class="typ" style="font-size:11px;letter-spacing:1px;color:#B9AC92">DOSSIER 0427 · <span style="color:#C9483D">GEHEIM</span></span><span class="balk" style="width:80%;background:#3A3328"></span><span class="balk" style="width:60%;background:#3A3328"></span>
         <span style="display:flex;align-items:center;justify-content:center;gap:8px;font-size:12px;color:#D9CBB0;border-top:1px dashed #4A4234;padding-top:8px"><span style="width:16px;height:16px">${I.hand}</span>Houd hier vast om te lezen</span><span class="nr" style="position:absolute;right:-6px;top:-6px">1</span></div>
-        <div class="knopjes twee-k"><span style="background:var(--goud);color:var(--op-goud)">Geflikt!<span class="nr">3</span></span><span>Andere opdracht<span class="nr">2</span></span></div></div>
-      <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Je opdracht lezen.</b> Houd je vinger op de strook onder het dossier. Zolang je vasthoudt, zie je je opdracht. Laat je los, dan is hij weer weg.</span></li>
-        <li><span class="nr">2</span><span><b>Andere opdracht?</b> Lukt deze echt niet aan jouw tafel? In de eerste 10 minuten mag je één keer ruilen.</span></li>
-        <li><span class="nr">3</span><span><b>Gelukt? Druk op Geflikt!</b> Kies daarna wie erbij waren. Zij staan bij de onthulling als getuigen bij je opdracht.</span></li>
-        <li><span class="nr">4</span><span><b>Nog een?</b> Na Geflikt! kun je een nieuwe opdracht pakken. Dat mag, het hoeft niet.</span></li></ol>`;
+        <div class="knopjes"><span style="background:var(--goud);color:var(--op-goud)">Geflikt!<span class="nr">2</span></span></div>
+        <div class="knopjes drie-k"><span>Kan niet<span class="nr">3</span></span><span>Andere opdracht<small>1× gratis, daarna −1</small><span class="nr">4</span></span></div></div>
+      <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Lezen.</b> Houd de strook onder je dossier vast. Je opdracht staat erboven, zolang je vasthoudt.</span></li>
+        <li><span class="nr">2</span><span><b>Gelukt?</b> Druk op Geflikt! en tik aan wie erbij waren. Je krijgt meteen een nieuwe.</span></li>
+        <li><span class="nr">3</span><span><b>Lukt echt niet?</b> Druk op Kan niet en kies waarom. Dat kost niks.</span></li>
+        <li><span class="nr">4</span><span><b>Geen zin in deze?</b> Wissel hem. De eerste keer is gratis, daarna kost het 1 punt.</span></li></ol>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: betrappen</button>`;
   } else if (i === 2) {
     inhoud = `${kicker}${h1('Iemand betrappen')}
@@ -498,26 +536,27 @@ function vUitleg() {
         <div><span class="i">M</span><span>Mehmet</span><span class="k1">Betrapt!</span></div></div>
         <div class="twee" style="position:relative"><span class="btn klein toegeven" style="height:38px;font-size:13px">Je hebt me!</span><span class="btn klein licht-knop" style="height:38px;font-size:13px">Mooi niet!</span><span class="nr" style="position:absolute;right:-6px;top:-8px">3</span></div></div>
       <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Zie je iemand bezig?</b> Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet.</span></li>
-        <li><span class="nr">2</span><span><b>Zag jij het ook?</b> Iedereen krijgt een melding. Druk op Ik zag het ook! om mee te doen.</span></li>
-        <li><span class="nr">3</span><span><b>De verdachte kiest.</b> Klopt het, dan zegt hij Je hebt me! en is zijn opdracht mislukt. Klopt het niet, dan zegt hij Mooi niet! en speelt hij door.</span></li></ol>
-      <p class="uitleg-p klein">De kern raden is genoeg, het hoeft niet woord voor woord. En liegen heeft geen zin: bij de onthulling ziet iedereen je echte opdracht.</p>`;
+        <li><span class="nr">2</span><span><b>Zag jij het ook?</b> Druk op Ik zag het ook! als de melding binnenkomt.</span></li>
+        <li><span class="nr">3</span><span><b>De verdachte kiest.</b> Je hebt me! kost hem 5 punten, en na een minuut krijgt hij een nieuwe opdracht. Mooi niet! betekent: gewoon doorspelen.</span></li></ol>
+      <p class="uitleg-p klein">De kern raden is genoeg, het hoeft niet woord voor woord. En liegen loont niet: bij de onthulling komt het uit en wordt het rechtgezet.</p>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: punten</button>`;
   } else if (i === 3) {
     inhoud = `${kicker}${h1('Zo verdien je punten')}
-      <b class="uitleg-sub">Je opdracht geflikt</b><span class="uitleg-p klein" style="margin:2px 0 0">Hoe sneller, hoe meer punten. De tijd loopt vanaf het moment dat je de opdracht kreeg.</span>
+      <b class="uitleg-sub">Je opdracht geflikt</b><span class="uitleg-p klein" style="margin:2px 0 0">Elke opdracht is evenveel waard: hoe sneller, hoe meer. De klok loopt vanaf het moment dat je hem kreeg.</span>
       ${staffelHtml()}
-      <b class="uitleg-sub">Iemand betrappen</b>
+      <b class="uitleg-sub">Betrappen en betrapt worden</b>
       ${betrapTabel()}
-      <p class="uitleg-p klein"><b>Zelf betrapt?</b> Dan levert die opdracht niets op en krijg je geen nieuwe meer. Betrappen mag je wel blijven doen.</p>`;
+      <p class="uitleg-p klein">Andere opdracht: 1× gratis, daarna −1. Kan niet: gratis, tenzij de host je reden bij de onthulling onzin vindt (−3). Mooi niet! gezegd terwijl het klopte? Dat kost je 5.</p>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: wat niet mag</button>`;
   } else {
-    const kort = [['Nepopdrachten doen', 'Expres iets geks doen om de rest op een dwaalspoor te zetten.'], ['Op elkaars scherm kijken', 'Je opdracht is alleen voor jou.'],
+    const kort = [['Nep doen', 'Expres iets geks doen om de rest op een dwaalspoor te zetten.'], ['Op elkaars scherm kijken', 'Je opdracht is alleen voor jou.'],
       ['Je opdracht verklappen', 'Pas vertellen als je terecht betrapt bent.'], ['Iemand dwarszitten', 'Expres zorgen dat de opdracht van een ander niet lukt.'],
-      ['Je opdracht doen tijdens een betrapping', 'Dan let iedereen op één persoon. Wacht tot het weer rustig is.']];
+      ['Doorwerken tijdens een betrapping', 'Dan kijkt iedereen naar één persoon. Wacht tot het weer rustig is; je klok staat toch stil.']];
     inhoud = `${kicker}${h1('Wat niet mag')}
       <p class="uitleg-p">Het spel is alleen leuk als iedereen eerlijk speelt. Dus:</p>
       <div class="uitleg-kaarten">${kort.map(([k, t]) => kaart(I.verbod, k, t)).join('')}</div>
-      <p class="uitleg-p klein">Alles teruglezen kan tijdens het spel via het vraagteken.</p>`;
+      <p class="uitleg-p klein"><b>Wel prima:</b> een foto op je eigen telefoon laten zien of even iets opzoeken. Dat is geen meekijken.</p>
+      <p class="uitleg-p klein" style="text-align:center">Alles teruglezen kan tijdens het spel via het menu (⋯).</p>`;
     knop = `<button class="btn rood" data-a="uitleg-klaar">Geef mij mijn opdracht</button>`;
   }
   return `<main class="screen licht uitleg-slide">${kop}${inhoud}<div style="flex-grow:1;min-height:18px"></div>${knop}</main>`;
@@ -582,48 +621,59 @@ function openEnvelop() {
 
 // ----- spel -----
 function vSpelkop() {
-  const s = S.sessie, me = ik(), m = S.missie, eind = speltijdEind();
-  const ms = eind ? eind - nu() : 0, rood = eind && ms < 5 * 60000;
+  const s = S.sessie, m = S.missie, eind = speltijdEind();
+  const ms = eind ? eind - nu() : 0, rood = eind && ms <= LAATSTE10;
   const meldingenUit = pushKan() && pushStatus() !== 'granted';
-  const totaal = (me?.punten_beschuldiging ?? 0) + (m?.eerdere_punten || 0) + (m?.voltooid && !me?.ontmaskerd ? m.punten || 0 : 0);
-  const rechts = m?.voltooid ? `<span class="pv"><span>Getuigen</span><b class="klein">${(m.getuigen || []).length ? esc(namenLijst(m.getuigen.map(naam))) : 'geen'}</b></span>`
-    : me?.ontmaskerd ? `<span class="pv"><span>Deze opdracht</span><b class="rood">0</b></span>`
-    : `<span class="pv"><span>Nu geflikt</span><b class="goud">+<span data-waard="${m?.toegewezen_op ? new Date(m.toegewezen_op).getTime() : nu()}">${m?.toegewezen_op ? tijdpunten(new Date(m.toegewezen_op).getTime(), nu()) : 10}</span></b></span>`;
+  const totaal = m?.totaal ?? 0;
+  const rechts = m?.status === 'wacht' ? `<span class="pv"><span>Deze telt niet</span><b class="rood">−5</b></span>`
+    : m?.status === 'klaar' ? `<span class="pv"><span>Opdracht</span><b class="klein">klaar</b></span>`
+    : `<span class="pv"><span>Nu geflikt</span><b class="goud">+<span data-waard>${punten8(missieSec())}</span></b></span>`;
   return `<div class="spelkop2">
     <div class="sk-rij"><span class="sk-naam">${esc(s.naam)} <span>· ${esc(s.code)}</span></span>
       <span class="sk-r">${echteHost() ? `<button class="sk-stop" data-a="beeindig">Spel stoppen</button>` : ''}
         <button class="iconbtn" data-a="menu" aria-label="Menu">${I.meer}</button></span></div>
     ${meldingenUit ? `<button class="sk-melding" data-a="meldingen-aan">${I.belUit}<span>Meldingen staan uit · je mist betrappingen</span><u>Aanzetten</u></button>` : ''}
-    ${eind ? `<div class="sk-tijd ${rood ? 'rood' : ''}" data-tijdblok="${eind}"><div><span class="l">${I.klok}<span>Speltijd</span></span><span class="t"><b data-speltijd="${eind}">${fmtMin(ms)}</b> <span>over</span></span></div>
-      <div class="sk-balk"><i data-tijdbalk style="width:${Math.min(100, Math.max(0, 100 - (ms / SPELDUUR) * 100))}%"></i></div></div>` : ''}
+    ${eind ? `<div class="sk-tijd ${rood ? 'rood' : ''}" data-tijdblok="${eind}"><div><span class="l">${I.klok}<span class="sk-lbl">Speltijd</span><span class="sk-lbl10"><i></i>Laatste 10 minuten</span></span><span class="t"><b data-speltijd="${eind}">${fmtMin(ms)}</b> <span>over</span></span></div>
+      <div class="sk-balk"><i data-tijdbalk style="width:${Math.min(100, Math.max(0, 100 - (ms / SPELDUUR) * 100))}%"></i><span class="sk-inkeping" aria-hidden="true"></span></div></div>` : ''}
     ${s.punten_aan ? `<div class="sk-punten"><span class="pv"><span>Jouw punten</span><b>${totaal}</b></span>${rechts}</div>` : ''}
   </div>`;
 }
 
 function vSpel() {
-  return `<main class="screen">${vSpelkop()}${hostBanners()}${vMissieTab()}</main>`;
+  const mld = S.nieuwMelding && S.missie?.status === 'actief' ? `<div class="nieuw-melding ${eenmaal('nm' + S.nieuwMelding)}" role="status"><span class="nm-ico">${I.map}</span><span class="nm-t"><b>Je hebt een nieuwe opdracht</b><span>Houd je dossier vast om hem te lezen.</span></span><button class="btn klein" data-a="nieuw-oke">Oké</button></div>` : '';
+  return `<main class="screen">${mld}${vSpelkop()}${hostBanners()}${vMissieTab()}</main>`;
 }
 
 function vMissieTab() {
   const m = S.missie, me = ik();
   if (!m) return `<div class="missie-wrap"><div class="center-msg"><div class="spinner"></div></div></div>`;
   if (!m.heeft_missie) return `<div class="missie-wrap"><div class="center-msg"><h2>Nog geen opdracht</h2><p>${esc(S.fout || 'Even geduld…')}</p></div></div>`;
-  let knoppen;
-  if (me?.ontmaskerd) {
-    knoppen = `<div class="acties2"><span class="act-afgevinkt rood">Betrapt</span><span class="act-afgevinkt"><span>Geen nieuwe opdracht</span><small>betrappen mag wel</small></span></div>`;
-  } else if (m.voltooid) {
-    knoppen = `<div class="acties2"><button class="act-afgevinkt knop" data-a="voltooid-ongedaan" aria-label="Afgevinkt. Tik om ongedaan te maken">Afgevinkt<small>per ongeluk? tik</small></button>
-      <button class="act" data-a="nieuwe-opdracht"><span class="a1">Nieuwe opdracht</span><small>mag, hoeft niet</small></button></div>`;
+  const kop = (regel) => `<div class="ds-tab">DOSSIER ${dossierNr(me?.id, Math.floor(new Date(m.toegewezen_op).getTime() / 60000))}</div>
+    <div class="ds2-map">${CLIP.replace('class="ds-clip"', 'class="ds-clip ds2-clip"')}<div class="ds2-dicht"><div class="ds-regels"><span>AGENT: ${esc((me?.naam || '').toUpperCase())}</span><span>${regel}</span></div>`;
+  let midden, knoppen = '';
+  if (m.status === 'wacht') {
+    const tot = new Date(m.wacht_tot).getTime(), bd = m.betrapt_door;
+    midden = `<div class="dossier2 ds-vast">${kop(`BETRAPT DOOR: ${esc((bd?.naam || '?').toUpperCase())}${bd?.op ? ' · ' + tijd(bd.op) : ''}`)}
+        <div class="ds-midden"><span class="stempel-geheim betrapt ${eenmaal('bt' + m.wacht_tot) ? 'klapklein' : ''}">BETRAPT</span></div></div></div></div>
+      <div class="wacht-blok"><div class="wb-rij"><span>Nieuwe opdracht over</span><b data-wacht="${tot}">${fmtMin(tot - nu())}</b></div>
+        <div class="wb-balk"><i data-wachtbalk="${tot}" style="width:${Math.max(0, Math.min(100, (tot - nu()) / 600))}%"></i></div>
+        <span class="wb-t">Intussen kun je gewoon blijven betrappen. Je krijgt een seintje zodra je nieuwe opdracht klaarstaat.</span></div>`;
+  } else if (m.status === 'klaar') {
+    midden = `<div class="dossier2 ds-vast">${kop(m.laatste?.uitkomst === 'betrapt' ? 'BETRAPT' : 'AFGEVINKT')}
+        <div class="ds-midden"><span class="stempel-geheim groen ${eenmaal('kl' + S.sid + m.laatste?.op) ? 'klapklein' : ''}">AFGEVINKT</span></div></div></div></div>
+      <div class="klaar-blok"><b>Dit was je laatste opdracht</b><span>In de laatste 10 minuten komen er geen nieuwe meer bij. Betrappen kan nog tot het eind.</span></div>`;
   } else {
-    const jokerTot = new Date(m.joker_tot).getTime();
-    const jokerKan = m.gratis_wissel || m.joker_extra || (!m.joker_gebruikt && nu() < jokerTot);
-    const sub = m.gratis_wissel ? 'gratis: je doelwit is weg' : m.joker_extra ? 'extra ruil van de host' : `1× ruilen · kan nog <span data-jokertot="${jokerTot}" data-min="1">${Math.max(1, Math.ceil((jokerTot - nu()) / 60000))}</span> min`;
-    knoppen = `<div class="acties2"><button class="act goud" data-a="voltooid">Geflikt!</button>
-      ${jokerKan ? `<button class="act" data-a="joker"><span class="a1">Andere opdracht</span><small>${sub}</small></button>` : `<span class="act-afgevinkt"><span>Andere opdracht</span><small>${m.joker_gebruikt ? 'al geruild' : 'na 10 min niet meer'}</small></span>`}</div>`;
+    const l10 = laatste10();
+    const jsub = m.joker_gratis ? '1× gratis, daarna −1' : '<span class="rood">kost 1 punt</span>';
+    midden = vMissieKaart(m);
+    knoppen = `<div class="acties3"><button class="act goud" data-a="voltooid">Geflikt!</button>
+      <div class="acties3-rij"><button class="act kan" data-a="kan-niet"><span class="a1">Kan niet</span></button>
+        ${l10 ? `<span class="act dicht"><span class="a1">Andere opdracht</span><small>niet in de laatste 10 min</small></span>`
+          : `<button class="act" data-a="joker"><span class="a1">Andere opdracht</span><small>${jsub}</small></button>`}</div></div>`;
   }
+  const br = S.briefje && S.briefje.tot > nu() ? `<div class="briefje ${eenmaal('br' + S.briefje.tot)}">${I.vink}vorige afgevinkt · ${fmtPt(S.briefje.punten)}${S.briefje.nieuw ? ' · nieuwe zit erin' : ''}</div>` : '';
   return `<div class="missie-wrap" id="missiewrap">
-    ${m.gratis_wissel && !m.voltooid ? `<div class="banner" style="margin:0"><p>Je doelwit is vertrokken. Je mag gratis ruilen.</p></div>` : ''}
-    ${vMissieKaart(m)}${knoppen}<div style="flex-grow:1"></div>${vBetrapGrid()}</div>`;
+    ${midden}${br}${knoppen}<div style="flex-grow:1"></div>${vBetrapGrid()}</div>`;
 }
 
 // W1: betrappen vanaf de opdracht-tab: alle spelers in kolommen van 3, met één tik
@@ -635,11 +685,12 @@ function vBetrapGrid() {
     <div class="betrap-grid">${sp.map((p) => {
       const b = open.find((x) => x.beschuldigde_id === p.id);
       let knop;
-      if (p.ontmaskerd) knop = `<span class="bk-knop uit">BETRAPT</span>`;
+      if (p.opdracht_status === 'wacht') knop = `<span class="bk-knop wacht">net betrapt<small>even wachten</small></span>`;
+      else if (p.opdracht_status === 'klaar') knop = `<span class="bk-knop wacht">klaar<small>geen opdracht</small></span>`;
       else if (b && doetMee(b.id)) knop = `<button class="bk-knop mee" data-a="open-besch" data-id="${b.id}">Jij zag het</button>`;
       else if (b) knop = `<button class="bk-knop ook" data-a="meedoen" data-id="${b.id}">Ik zag het<br>ook!</button>`;
       else knop = `<button class="bk-knop" data-a="betrap" data-id="${p.id}" aria-label="Betrap ${esc(p.naam)}">Betrapt!</button>`;
-      return `<div class="bk ${p.ontmaskerd ? 'grijs' : ''}"><span class="bk-i ${p.geslacht ? 'av' : ''}">${avatarVan(p, 36) || esc(p.naam[0]?.toUpperCase())}</span><span class="bk-naam">${esc(p.naam)}</span>${knop}</div>`;
+      return `<div class="bk ${p.opdracht_status !== 'actief' ? 'grijs' : ''}"><span class="bk-i ${p.geslacht ? 'av' : ''}">${avatarVan(p, 36) || esc(p.naam[0]?.toUpperCase())}</span><span class="bk-naam">${esc(p.naam)}</span>${knop}</div>`;
     }).join('')}</div></section>`;
 }
 // Doelwit en woord in de opdrachttekst laten opvallen
@@ -656,18 +707,17 @@ const fmtMin = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `$
 function vMissieKaart(m) {
   const me = ik();
   return `<div class="dossier2" id="missiekaart">
-    <div class="ds-tab">DOSSIER ${dossierNr(me?.id)}</div>
+    <div class="ds-tab">DOSSIER ${dossierNr(me?.id, Math.floor(new Date(m.toegewezen_op).getTime() / 60000))}</div>
     <div class="ds2-map">${CLIP.replace('class="ds-clip"', 'class="ds-clip ds2-clip"')}
       <div class="ds2-dicht" aria-hidden="true"><div class="ds-regels"><span>AGENT: ${esc((me?.naam || '').toUpperCase())}</span><span>ONTVANGEN: ${tijd(m.toegewezen_op)}</span></div>
-        <div class="ds-midden"><span class="stempel-geheim">GEHEIM</span></div>
-        ${m.voltooid && !me?.ontmaskerd ? `<span class="ds2-vink">${I.vink}${tijd(m.voltooid_op)} · +${m.punten}</span>` : ''}</div>
+        <div class="ds-midden"><span class="stempel-geheim ${S.briefje && S.briefje.tot > nu() && eenmaal('gh' + S.briefje.tot) ? 'klapklein' : ''}">GEHEIM</span></div></div>
       <div class="ds2-open">
         <div class="ds-veld"><span class="ds-lbl">OPDRACHT</span><p class="ds2-tekst">${nadruk(m.tekst, [m.doelwit, m.woord])}</p></div>
         <div class="ds-grid ${m.woord ? '' : 'een'}"><div class="${m.doelwit ? 'ds-doel' : ''}"><span class="ds-lbl">DOELWIT</span><b>${esc(m.doelwit || 'Niemand speciaal')}</b></div>
           ${m.woord ? `<div class="ds-doel"><span class="ds-lbl">WOORD</span><b>${esc(m.woord)}</b></div>` : ''}</div>
         ${m.uitleg ? `<div class="ds-veld"><span class="ds-lbl">GEFLIKT ALS</span><span class="ds2-uitleg">${esc(m.uitleg)}</span></div>` : ''}</div>
       <div class="ds2-strook" id="leesstrook" tabindex="0" role="button" aria-label="Houd hier vast om je opdracht te lezen"><i class="vulbalk" aria-hidden="true"></i>
-        <span class="dicht-t">${I.hand}Houd hier vast om te lezen</span><span class="open-t">${I.hand}Je houdt vast · loslaten = dicht</span></div>
+        <span class="dicht-t">${I.hand}Houd hier vast om te lezen</span><span class="open-t">${I.hand}Open zolang je vasthoudt · loslaten = dicht</span></div>
     </div></div>`;
 }
 
@@ -695,7 +745,7 @@ function vOverlay() {
   ${kies ? `<div class="bev-scrim"><div class="bev-sheet" role="dialog" aria-label="Weet je het zeker?">
     <span class="bev-stempel ${ja ? 'rood' : ''}">${ja ? 'JE HEBT ME!' : 'MOOI NIET!'}</span>
     <b>${ja ? 'Weet je zeker dat ze je hebben?' : 'Weet je zeker dat ze ernaast zitten?'}</b>
-    <span>${ja ? 'Dan is deze opdracht mislukt: hij levert geen punten op en je kunt daarna geen nieuwe opdracht meer pakken. Betrappen mag je nog wel.' : 'Dan speel je gewoon door. Maar bij de onthulling ziet iedereen je echte opdracht naast deze betrapping. Lieg je, dan valt dat op.'}</span>
+    <span>${ja ? 'Dat kost je 5 punten en deze opdracht telt niet. Over een minuut krijg je een nieuwe. Betrappen kan intussen gewoon.' : `Dan speel je gewoon door. Klopte het toch, dan kost het je 5 punten en krijgen ${esc(namen[0] || 'zij')}${namen.length > 1 ? ' en de rest' : ''} hun punten alsnog.`}</span>
     <button class="btn ${ja ? 'toegeven' : 'licht-knop'} groot" data-a="reageer" data-id="${b.id}" data-val="${kies}">${ja ? 'Ja, ze hebben me' : 'Ja, mooi niet!'}</button>
     <button class="btn klein" data-a="kies-terug">Nee, terug</button></div></div>` : ''}</div>`;
 }
@@ -717,68 +767,82 @@ function vUitslag() {
 function huidig() {
   const s = S.sessie, id = s.onthul_volgorde?.[s.onthul_index];
   const data = S.onthulling?.find((x) => x.speler_id === id);
-  return { id, data, stap: s.onthul_stap, n: s.onthul_volgorde?.length || 0, i: s.onthul_index };
+  const k = Math.max(1, data?.opdrachten?.length || 0);
+  return { id, data, stap: s.onthul_stap, n: s.onthul_volgorde?.length || 0, i: s.onthul_index, j: Math.min(s.onthul_opdracht || 0, k - 1), k };
 }
+const STEMPELS = { geflikt: 'GEFLIKT', betrapt: 'BETRAPT', gelogen: 'GELOGEN', kan_niet: 'KAN NIET', niet_af: 'NIET AF' };
+const ongezien = (o) => o.uitkomst === 'geflikt' && !(o.afgewezen || []).length;
 function status(o) {
-  if (o.ontmaskerd) return ['bad', 'Betrapt'];
-  if (o.voltooid && !o.afgewezen.length) return ['good', 'Ongezien'];
-  if (o.voltooid) return ['good', 'Geflikt'];
-  return ['meh', 'Niet geflikt'];
+  if (o.uitkomst === 'geflikt') return ['good', ongezien(o) ? 'Ongezien' : 'Geflikt'];
+  if (o.uitkomst === 'kan_niet') return ['meh', 'Kan niet'];
+  if (o.uitkomst === 'niet_af') return ['meh', 'Niet af'];
+  return ['bad', o.uitkomst === 'gelogen' ? 'Gelogen' : 'Betrapt'];
 }
 // Welke stemvraag hoort bij de huidige stap? null = geen stemming.
 function revealAnim() {
-  const k = `${S.sessie.onthul_index}${S.sessie.onthul_stap}`;
+  const k = `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}`;
   const nieuw = revealAnim.laatste !== k; revealAnim.laatste = k; return nieuw ? 'anim' : '';
 }
+const REDEN = { ontbreekt: 'Er ontbreekt iets', kan_niet: 'Kan niet (meer)', beperking: 'Past niet bij mijn beperking' };
 function vOnthullingInhoud(groot) {
-  const { data, stap } = huidig();
+  const { data, stap, j, k } = huidig();
   if (!data) return `<div class="spinner"></div>`;
   if (stap === 'naam') {
     return `<span class="ont-ster" aria-hidden="true">${I.ster}</span>${(() => { const a = avatarVan(S.spelers.find((x) => x.id === data.speler_id), groot ? 112 : 88); return a ? `<span class="ont-av">${a}</span>` : ''; })()}<span class="ondertitel2">Het dossier van</span><h2 class="grote-naam">${esc(data.naam)}</h2>
       ${groot ? `<span class="tik-knop">Tik om te onthullen</span>` : ''}`;
   }
-  const [, txt] = status(data);
-  const stempels = data.ontmaskerd ? ['BETRAPT'] : data.voltooid ? (txt === 'Ongezien' ? ['GEFLIKT', 'ONGEZIEN'] : ['GEFLIKT']) : [];
-  const bd = data.betrapt_door, ontv = data.toegewezen_op ? `ONTVANGEN ${tijd(data.toegewezen_op)} · ` : '';
-  const duur = data.voltooid_op && data.toegewezen_op ? Math.max(0, Math.floor((new Date(data.voltooid_op) - new Date(data.toegewezen_op)) / 60000)) : null;
-  const meta = data.ontmaskerd ? `${ontv}BETRAPT${bd?.op ? ' ' + tijd(bd.op) : ''} · 0`
-    : data.voltooid ? `${ontv}GEFLIKT ${tijd(data.voltooid_op)} (${duur} MIN) · +${data.punten}` : `${ontv}NIET GEFLIKT · 0`;
-  const links = `<div class="links"><div class="ont-kop"><h2 class="ont-naam">${esc(data.naam)}</h2><span class="typ">DOSSIER ${dossierNr(data.speler_id)}</span></div>
-    <div class="ont-blad"><span class="typ ont-lbl">${data.eerdere?.length ? 'LAATSTE OPDRACHT' : 'OPDRACHT'}</span><p class="ont-tekst typ">${esc(data.tekst)}</p>
-      <span class="typ ont-meta">${meta}</span>
-      ${stempels.map((st, k) => `<span class="stempel groot s${k}" style="--sk:${STEMPELKLEUR[st]}" aria-label="Stempel: ${st}">${st}</span>`).join('')}</div></div>`;
-  const rij = (n, r, pt, kl) => `<div class="ok-rij"><span>${esc(n)} <i>${r}</i></span><b class="${kl}">${pt}</b></div>`;
-  let hoofd;
-  if (data.ontmaskerd && bd) {
-    const ook = bd.ook || [];
-    hoofd = `<div class="ont-kaart"><span class="k">Betrapt door ${esc(bd.eerste || '?')}</span><span class="h">${esc(bd.eerste || '?')} riep Betrapt!${bd.op ? ` om ${tijd(bd.op)}` : ''}</span>
-      <span class="o">${ook.length ? `${esc(namenLijst(ook))} ${ook.length > 1 ? 'zagen' : 'zag'} het ook. ` : ''}${esc(data.naam)} gaf toe: “Je hebt me!”</span>
-      <div class="ok-rijen">${(bd.punten || []).map((p) => rij(p.naam, p.rol === 'eerste' ? 'als eerste' : 'zag het ook', (p.punten > 0 ? '+' : '') + p.punten, p.punten > 0 ? 'plus' : 'min')).join('')}</div></div>`;
-  } else if (data.ontmaskerd) {
-    hoofd = `<div class="ont-kaart"><span class="k">Toch betrapt</span><span class="h">De host zette een “Mooi niet!” op Betrapt!</span><div class="ok-rijen">${rij(data.naam, 'deze opdracht', '0', 'nul')}</div></div>`;
-  } else if (data.voltooid) {
-    const g = data.getuigen || [];
-    hoofd = `<div class="ont-kaart"><span class="k">Geflikt zonder betrapt te worden</span><span class="h">${g.length ? `${esc(namenLijst(g))} ${g.length > 1 ? 'zagen' : 'zag'} het gebeuren` : 'Niemand gekozen als getuige'}</span>
-      <span class="o">${g.length ? `${esc(data.naam)} koos ${g.length > 1 ? 'hen' : 'diegene'} als getuige${g.length > 1 ? 'n' : ''}. Klopt het?` : 'Heeft iemand het toch gezien?'}</span>
-      <div class="ok-rijen">${rij(data.naam, `binnen ${duur <= 10 ? 10 : duur <= 20 ? 20 : duur <= 30 ? 30 : duur <= 40 ? 40 : '45'} min`, '+' + data.punten, 'plus')}</div></div>`;
-  } else {
-    hoofd = `<div class="ont-kaart"><span class="k">Niet gelukt, niet betrapt</span><span class="h">Niemand had iets door</span><span class="o">${esc(data.naam)} kwam er niet aan toe. Hoe had jij dit aangepakt?</span>
-      <div class="ok-rijen">${rij(data.naam, 'opdracht open', '0', 'nul')}</div></div>`;
+  const host = groot && S.sessie.status === 'onthulling';
+  const ops = data.opdrachten || [], o = ops[j];
+  const tabs = ops.length > 1 ? `<div class="ont-tabs" role="tablist">${ops.map((x, t) => `<button role="tab" aria-selected="${t === j}" class="${t === j ? 'aan' : ''} u-${x.uitkomst}" ${host ? `data-a="onthul-naar" data-i="${t}"` : 'disabled'}>${t + 1} ${status(x)[1].toUpperCase()}</button>`).join('')}</div>` : '';
+  const rij = (n, r, pt, was) => `<div class="ok-rij"><span>${esc(n)} <i>${r}</i></span>${was != null ? `<s class="was">${fmtPt(was)}</s>` : ''}<b class="${pt > 0 ? 'plus' : pt < 0 ? 'min' : 'nul'}">${fmtPt(pt)}</b></div>`;
+  const rol = (r) => (r === 'eerste' ? 'riep Betrapt!' : 'zag het ook');
+  if (!o) {
+    return `<div class="onthul-grid"><div class="links"><div class="ont-kop"><h2 class="ont-naam">${esc(data.naam)}</h2></div>
+      <div class="ont-kaart"><span class="h">Geen opdrachten vanavond</span></div></div></div>`;
   }
-  const kaarten = [hoofd];
-  if (data.eerdere?.length) kaarten.push(`<div class="ont-kaart"><span class="k">Eerder geflikt</span>${data.eerdere.map((e) => `<p class="eerder"><span class="typ">${esc(e.tekst)}</span><b>${e.toch_betrapt ? 'toch betrapt · 0 pt' : `+${e.punten}`} · ${tijd(e.voltooid_op)}${e.getuigen?.length ? ` · getuigen: ${esc(namenLijst(e.getuigen))}` : ''}</b></p>`).join('')}</div>`);
-  (data.afgewezen || []).forEach((a) => {
-    const [eerste, ...ook] = a.door;
-    kaarten.push(`<div class="ont-kaart mooiniet ${a.toch_raak ? 'raak' : ''}"><span class="k">Ook gezegd: “Mooi niet!”</span>
-      <span class="h2">${esc(eerste || '?')} betrapte ${esc(data.naam)} om ${tijd(a.op)}${ook.length ? ` · ${esc(namenLijst(ook))} zag${ook.length > 1 ? 'en' : ''} het ook` : ''}</span>
-      ${a.toch_raak ? `<span class="mn-label">De host vond het toch raak: betrapt</span>` : `<span class="o">Wat dacht ${esc(eerste || 'je')} toen? Zeg het hardop. Eerlijk gespeeld, ${esc(data.naam)}?</span>`}
-      ${groot && S.sessie.status === 'onthulling' ? `<button class="btn klein ${a.toch_raak ? 'fk-rand' : 'fk'}" data-a="toch-raak" data-id="${a.id}" data-val="${a.toch_raak ? 'nee' : 'ja'}">${a.toch_raak ? 'Toch niet raak' : 'Toch raak: zet op Betrapt!'}</button>` : ''}</div>`);
+  const st = o.uitkomst, stempels = st === 'geflikt' && ongezien(o) ? ['GEFLIKT', 'ONGEZIEN'] : [STEMPELS[st]];
+  const meta = `ONTVANGEN ${tijd(o.toegewezen_op)} · ${st === 'geflikt' ? `GEFLIKT ${tijd(o.afgerond_op)} (${o.minuten} MIN)` : STEMPELS[st]} · ${fmtPt(o.punten)}`;
+  const links = `<div class="links"><div class="ont-kop"><h2 class="ont-naam">${esc(data.naam)}</h2><span class="typ">DOSSIER ${dossierNr(data.speler_id)} · OPDRACHT ${j + 1} VAN ${k}</span></div>
+    ${tabs}
+    <div class="ont-blad"><span class="typ ont-lbl">OPDRACHT</span><p class="ont-tekst typ">${esc(o.tekst)}</p>
+      <span class="typ ont-meta">${meta}</span>
+      ${stempels.map((x, t) => `<span class="stempel groot s${t}" style="--sk:${STEMPELKLEUR[x]}" aria-label="Stempel: ${x}">${x}</span>`).join('')}</div></div>`;
+  const kaarten = [];
+  if (st === 'geflikt') {
+    const g = o.getuigen || [];
+    kaarten.push(`<div class="ont-kaart"><span class="k">Geflikt${ongezien(o) ? ' zonder dat iemand iets riep' : ''}</span><span class="h">${g.length ? `${esc(namenLijst(g))} ${g.length > 1 ? 'zagen' : 'zag'} het gebeuren` : 'Niemand gekozen als getuige'}</span>
+      <span class="o">${g.length ? 'Klopt het?' : 'Heeft iemand het toch gezien?'}</span><div class="ok-rijen">${rij(data.naam, `in ${o.minuten} min`, o.punten)}</div></div>`);
+  } else if (st === 'betrapt' && o.betrapt) {
+    kaarten.push(`<div class="ont-kaart"><span class="k">Betrapt door ${esc(o.betrapt.eerste || '?')}</span><span class="h">${esc(o.betrapt.eerste || '?')} riep Betrapt!${o.betrapt.op ? ` om ${tijd(o.betrapt.op)}` : ''}</span>
+      <span class="o">${esc(data.naam)} gaf toe: “Je hebt me!”</span>
+      <div class="ok-rijen">${(o.betrapt.punten || []).map((x) => rij(x.naam, rol(x.rol), x.punten)).join('')}${rij(data.naam, 'betrapt', -5)}</div></div>`);
+  } else if (st === 'kan_niet') {
+    kaarten.push(`<div class="ont-kaart kan-niet"><span class="k">Kan niet</span><span class="h">“${esc(REDEN[o.reden] || o.reden || '?')}”</span>
+      ${host ? `<span class="o">Host beslist: was dit terecht?</span><div class="twee kn-oordeel"><button class="btn klein ${o.oordeel !== 'onterecht' ? 'fk' : 'fk-rand'}" data-a="kan-niet-oordeel" data-id="${o.id}" data-val="terecht">Terecht · 0</button><button class="btn klein ${o.oordeel === 'onterecht' ? 'fk' : 'fk-rand'}" data-a="kan-niet-oordeel" data-id="${o.id}" data-val="onterecht">Onterecht · −3</button></div><span class="o klein">Alleen de host tikt. Er wordt niet gestemd.</span>`
+        : `<span class="o">${o.oordeel === 'onterecht' ? 'De host vond het onterecht: −3' : 'De host beslist of dit terecht was.'}</span>`}</div>`);
+  } else if (st === 'niet_af') {
+    kaarten.push(`<div class="ont-kaart"><span class="k">Niet af</span><span class="h">De tijd was om</span><div class="ok-rijen">${rij(data.naam, 'opdracht open', -3)}</div></div>`);
+  }
+  const mooi = [...(o.afgewezen || []), ...(j === k - 1 ? data.los_afgewezen || [] : [])];
+  mooi.forEach((a) => {
+    const eerste = (a.punten || []).find((x) => x.rol === 'eerste')?.naam || '?', ook = (a.punten || []).filter((x) => x.rol !== 'eerste').map((x) => x.naam);
+    if (a.toch_raak) {
+      kaarten.push(`<div class="ont-kaart rechtgezet"><span class="k">Rechtgezet</span><span class="h2">${esc(data.naam)} zei “Mooi niet!”, maar ${esc(eerste)} had gelijk</span>
+        <div class="ok-rijen">${(a.punten || []).map((x) => rij(x.naam, rol(x.rol), x.punten, x.rol === 'eerste' ? -3 : -2)).join('')}${rij(data.naam, 'gelogen', -5)}</div>
+        ${host ? `<button class="btn klein fk-rand" data-a="toch-raak" data-id="${a.id}" data-val="nee">Toch niet raak</button>` : ''}</div>`);
+    } else {
+      kaarten.push(`<div class="ont-kaart mooiniet"><span class="k">Ook gezegd: “Mooi niet!”</span>
+        <span class="h2">${esc(eerste)} betrapte ${esc(data.naam)} om ${tijd(a.op)}${ook.length ? ` · ${esc(namenLijst(ook))} zag${ook.length > 1 ? 'en' : ''} het ook` : ''}</span>
+        <span class="o">Wat dacht ${esc(eerste)} toen? Zeg het hardop. Eerlijk gespeeld, ${esc(data.naam)}?</span>
+        ${host ? `<button class="btn klein fk" data-a="toch-raak" data-id="${a.id}" data-val="ja">Toch raak: ${esc(data.naam)} loog</button>` : ''}</div>`);
+    }
   });
   return `<div class="onthul-grid met-zij">${links}<div class="ont-zij">${kaarten.join('')}</div></div>`;
 }
 function volgendeLabel() {
-  const { stap, n, i } = huidig();
-  if (stap === 'naam') return 'Onthul de opdracht';
+  const { stap, n, i, j, k } = huidig();
+  if (stap === 'naam') return k > 1 ? 'Onthul de opdrachten' : 'Onthul de opdracht';
+  if (j < k - 1) return 'Volgende opdracht';
   return i < n - 1 ? 'Volgende speler' : null;
 }
 function vOnthullingHost() {
@@ -805,25 +869,36 @@ function vScorebord() {
   S.deel.forEach((d) => { const b = S.besch.find((x) => x.id === d.beschuldiging_id); if (!b || b.status === 'vervallen') return; totaal[d.speler_id] = (totaal[d.speler_id] || 0) + 1; if (d.punten > 0) raak[d.speler_id] = (raak[d.speler_id] || 0) + 1; });
   const speurder = Object.keys(raak).sort((a, b) => raak[b] - raak[a] || totaal[a] - totaal[b])[0];
   const verdacht = (id) => S.onthulling?.find((o) => o.speler_id === id)?.keer_verdacht ?? 0;
-  const radar = sp.filter((p) => p.missie_gehaald && !p.ontmaskerd).sort((a, b) => verdacht(a.id) - verdacht(b.id))[0];
+  const radar = sp.filter((p) => p.opdrachten_geflikt > 0).sort((a, b) => verdacht(a.id) - verdacht(b.id))[0];
+  // Rechtgezet / gelogen per speler (uit de onthulling)
+  const correctie = {}, gelogen = {};
+  (S.onthulling || []).forEach((o) => {
+    const mooi = [...(o.opdrachten || []).flatMap((x) => x.afgewezen || []), ...(o.los_afgewezen || [])];
+    mooi.filter((a) => a.toch_raak).forEach((a) => { gelogen[o.speler_id] = true; (a.punten || []).forEach((x) => { const id = actief().find((p) => p.naam === x.naam)?.id; if (id) correctie[id] = (correctie[id] || 0) + (x.rol === 'eerste' ? 9 : 4); }); });
+  });
+  const chip = (p) => correctie[p.id] ? `<span class="rg-chip goed">rechtgezet +${correctie[p.id]}</span>` : gelogen[p.id] ? `<span class="rg-chip fout">gelogen −5</span>` : '';
   const winnaars = top ? sp.filter((p) => p.eindscore === top.eindscore) : [];
   const waarom = (p) => {
     const delen = [];
-    if (p.opdrachten_geflikt) delen.push(`${p.opdrachten_geflikt === 1 ? 'Eén opdracht' : p.opdrachten_geflikt + ' opdrachten'} geflikt (+${p.missie_punten ?? 0})`);
-    if (p.punten_beschuldiging) delen.push(`betrappen ${p.punten_beschuldiging > 0 ? '+' : ''}${p.punten_beschuldiging}`);
+    const o = S.onthulling?.find((x) => x.speler_id === p.id), gefl = (o?.opdrachten || []).filter((x) => x.uitkomst === 'geflikt').map((x) => x.punten);
+    const TAL = ['', 'Eén', 'Twee', 'Drie', 'Vier', 'Vijf', 'Zes', 'Zeven', 'Acht'];
+    if (gefl.length) delen.push(`${TAL[gefl.length] || gefl.length} opdracht${gefl.length > 1 ? 'en' : ''} geflikt (${gefl.join(' + ')})`);
+    const raakOp = S.deel.filter((d) => d.speler_id === p.id && d.rol === 'eerste' && d.punten > 0).map((d) => naam(S.besch.find((b) => b.id === d.beschuldiging_id)?.beschuldigde_id));
+    if (raakOp.length) delen.push(`${namenLijst(raakOp)} als eerste terecht betrapt (+${raakOp.length * 6})`);
     if (!delen.length) return ''; const z = delen.join(' en ') + '.'; return z[0].toUpperCase() + z.slice(1);
   };
   return `<main class="feest stippen eindstand" style="padding-bottom:env(safe-area-inset-bottom)">
     <div class="es-in">
     <span class="es-kop">Eindstand · ${esc(S.sessie.naam)}</span>
     ${punten && top ? `<div class="topkaart"><span class="k">Sluwste van de tafel</span>${winnaars.some((p) => p.geslacht) ? `<span class="es-avs">${winnaars.map((p) => avatarVan(p, 72)).join('')}</span>` : ''}<h2>${esc(winnaars.map((p) => p.naam).join(' & '))}</h2><b>${top.eindscore} punten</b>
-        <span class="uitleg">De meeste punten van de avond. ${winnaars.length === 1 ? esc(waarom(top)) : ''}</span></div>`
-      : `<div class="topkaart"><span class="k">Het spel is uit</span><h2>${sp.filter((p) => p.missie_gehaald).length} van ${sp.length}</h2><b>spelers flikten hun opdracht</b></div>`}
+        <span class="uitleg">Niemand had meer punten. ${winnaars.length === 1 ? esc(waarom(top)) : ''}</span></div>`
+      : `<div class="topkaart"><span class="k">Het spel is uit</span><h2>${sp.filter((p) => p.missie_gehaald).length} van ${sp.length}</h2><b>spelers flikten minstens één opdracht</b></div>`}
     <div class="titels">
       ${speurder ? `<div><span class="k">Haviksoog</span><b>${esc(naam(speurder))}</b><span>Wie het vaakst terecht iemand betrapte. ${esc(naam(speurder))} zat ${raak[speurder]} van de ${totaal[speurder]} keer goed.</span></div>` : ''}
       ${radar ? `<div><span class="k">Onder de radar</span><b>${esc(radar.naam)}</b><span>Wie het minst verdacht werd. ${verdacht(radar.id) ? `Maar ${verdacht(radar.id)} keer riep iemand Betrapt! naar ${esc(radar.naam)}.` : `Niemand riep ook maar één keer Betrapt! naar ${esc(radar.naam)}.`}</span></div>` : ''}
     </div>
-    <div class="rang">${sp.map((p, i) => `<div><span class="pos">${punten ? i + 1 : ''}</span>${p.geslacht ? `<span class="rang-av">${avatarVan(p, 30)}</span>` : ''}<span class="n">${esc(p.naam)}</span>${punten ? `<span class="pt">${p.eindscore ?? 0}</span>` : `<span style="width:22px;color:${p.missie_gehaald ? 'var(--feestgoud)' : 'transparent'}">${I.vink}</span>`}</div>`).join('')}</div>
+    <div class="rang">${sp.map((p, i) => `<div><span class="pos">${punten ? i + 1 : ''}</span>${p.geslacht ? `<span class="rang-av">${avatarVan(p, 30)}</span>` : ''}<span class="n">${esc(p.naam)}</span>${chip(p)}${punten ? `<span class="pt">${p.eindscore ?? 0}</span>` : `<span style="width:22px;color:${p.missie_gehaald ? 'var(--feestgoud)' : 'transparent'}">${I.vink}</span>`}</div>`).join('')}</div>
+    ${Object.keys(correctie).length || Object.keys(gelogen).length ? '<p class="rg-uitleg">Rechtgezet = bij de onthulling bleek een Mooi niet! gelogen. De betrappers kregen hun punten alsnog, de lieger −5.</p>' : ''}
     <button class="btn ghost klein es-alle" data-a="missies-terug">Alle opdrachten terugzien</button>
     <div class="es-knoppen">${echteHost() ? `<button class="btn fk" data-a="nieuwe-ronde">Nog een ronde</button>` : `<span class="es-wacht">Nog een ronde? Dat kiest de host.</span>`}
       <button class="btn fk-rand" data-a="afsluiten">Afsluiten</button></div>
@@ -836,17 +911,25 @@ function vSheet() {
   if (!sh) { vSheet.laatste = null; return ''; }
   let inner = '';
   if (sh.type === 'voltooid') {
-    const me = ik(), pt = S.missie ? tijdpunten(new Date(S.missie.toegewezen_op).getTime(), nu()) : 0;
-    const n = sh.getuigen.length;
-    inner = `<h2 style="color:var(--goud)">Geflikt?</h2><b style="font-size:17px">Wie zagen het gebeuren?</b><p>Tik iedereen aan die erbij was. Bij de onthulling staan zij als getuigen bij je opdracht. Niemand gezien? Dan sla je dit over. Dit levert nu ${pt} punten op.</p>
+    const me = ik(), n = sh.getuigen.length, pt = punten8(missieSec());
+    inner = `<h2 style="color:var(--goud)">Geflikt?</h2><b style="font-size:17px">Wie zagen het gebeuren?</b><p>Tik iedereen aan die erbij was. Bij de onthulling staan zij als getuigen bij je opdracht. Dit levert nu ${pt} punten op. ${laatste10() ? 'Het zijn de laatste 10 minuten: dit is je laatste opdracht.' : 'Daarna zit er meteen een nieuwe opdracht in je dossier.'}</p>
       <div class="picks3">${actief().filter((p) => p.id !== me?.id).map((p) => `<button class="pick" data-a="getuige" data-id="${p.id}" aria-pressed="${sh.getuigen.includes(p.id)}">${sh.getuigen.includes(p.id) ? I.vink : ''}${esc(p.naam)}</button>`).join('')}</div>
       <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Terug</button><button class="btn goud" data-a="voltooid-ok">Ja, geflikt${n ? ` (${n} ${n === 1 ? 'getuige' : 'getuigen'})` : ''}</button></div>`;
   } else if (sh.type === 'joker') {
-    inner = `<h2>Andere opdracht?</h2><p>${S.missie?.gratis_wissel ? 'Je doelwit is vertrokken, dus deze wissel is gratis.' : 'Je krijgt een nieuwe opdracht. Je oude komt niet terug in het spel. Dit kan maar één keer.'}</p>
-      <button class="btn goud" data-a="joker-ok">Geef mij een andere</button><button class="btn ghost" data-a="sheet-dicht">Annuleren</button>`;
-  } else if (sh.type === 'nieuwe-opdracht') {
-    inner = `<h2>Nieuwe opdracht pakken?</h2><p>Je geflikte opdracht (${S.missie?.punten ?? 0} pt) is dan veilig: niemand kan je er nog op betrappen. Word je op de nieuwe betrapt, dan levert die niets op en kun je daarna geen nieuwe meer pakken.</p>
-      <button class="btn goud" data-a="nieuwe-opdracht-ok">Geef mij een nieuwe</button><button class="btn ghost" data-a="sheet-dicht">Nee, ik blijf zo</button>`;
+    const gratis = !!S.missie?.joker_gratis;
+    inner = `<div class="jk-kop"><h2>Andere opdracht?</h2><span class="prijs-stempel ${gratis ? 'gratis' : 'kost'}">${gratis ? 'GRATIS' : '−1'}</span></div>
+      <p>${gratis ? 'Deze wissel is gratis. Daarna kost elke wissel 1 punt.' : 'Je gratis wissel heb je al gebruikt. Deze kost 1 punt.'}</p>
+      <p class="klein-grijs">Je huidige opdracht verdwijnt en kan daarna niet meer betrapt worden. Je klok begint opnieuw. In de laatste 10 minuten kan dit niet meer.</p>
+      <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Houden</button><button class="btn goud" data-a="joker-ok">${gratis ? 'Ja, wissel gratis' : 'Ja, voor 1 punt'}</button></div>`;
+  } else if (sh.type === 'kan-niet') {
+    const l10 = laatste10();
+    const rij = (r, ico, t, u) => `<button class="kn-rij" data-a="kan-niet-ok" data-val="${r}"><span class="kn-ico">${ico}</span><span class="kn-t"><b>${t}</b><small>${u}</small></span><span class="kn-pijl">›</span></button>`;
+    inner = `<h2>Kan deze echt niet?</h2><p>Kies waarom. ${l10 ? 'Het zijn de laatste 10 minuten: je krijgt er geen nieuwe voor terug, maar je verliest er ook niks door.' : 'Je krijgt meteen een andere, en de klok begint opnieuw.'}</p>
+      <div class="kn-lijst">${rij('ontbreekt', I.map, 'Er ontbreekt iets', 'Wat je nodig hebt staat niet op tafel. Dan valt hij vanavond voor iedereen af.')}
+        ${rij('kan_niet', I.klok, 'Kan niet (meer)', 'Het moment is voorbij of het lukt hier gewoon niet.')}
+        ${rij('beperking', I.hart || I.vink, 'Past niet bij mijn beperking', 'Hij botst met iets wat je in je profiel aanvinkte.')}</div>
+      <div class="kn-noot"><span><b>Kost niks</b> en niemand krijgt een melding.</span><span>Bij de onthulling ziet de host je reden. Vindt hij hem onterecht, dan kost het je 3 punten.</span></div>
+      <button class="btn ghost klein" data-a="sheet-dicht">Toch niet, terug</button>`;
   } else if (sh.type === 'menu') {
     const host = echteHost() && S.sessie?.status === 'spel', me = ik();
     const stil = openBesch().filter((b) => (nu() - new Date(b.laatste_meedoen).getTime()) / 1000 > HOST_SLUIT && b.beschuldigde_id !== me?.id);
@@ -861,6 +944,7 @@ function vSheet() {
         ${geluidAan() ? `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}">${esc(n)}</button>`).join('')}</div>` : ''}
         ${schakel('meldingen-wissel', mAan, I.bel, 'Meldingen', !pushKan() ? 'Op iPhone alleen vanaf je beginscherm' : pushStatus() === 'denied' ? 'Geblokkeerd: zet ze aan in je telefooninstellingen' : mAan ? 'Je hoort het als iemand Betrapt! roept' : 'Uit: je mist betrappingen', !pushKan() || pushStatus() === 'denied')}
       </div>
+      <button class="btn klein" data-a="profiel">${I.hand}Mijn beperkingen</button>
       <button class="btn klein" data-a="speluitleg">${I.vraag}Spelregels</button>
       ${!inSpel ? '' : host ? `${stil.map((b) => `<button class="btn klein" data-a="host-sluit" data-id="${b.id}">${esc(naam(b.beschuldigde_id))} reageert niet: sluit als Mooi niet!</button>`).join('')}
         <span class="k" style="margin-top:6px">Spelers (host)</span>
@@ -886,7 +970,7 @@ function vSheet() {
     const d = deelnemers(b.id);
     inner = `<div style="display:flex;align-items:center;gap:16px"><span class="mt-oog">${I.oog}</span><div><span class="k">Betrapt!</span><h2>${esc(naam(b.eerste_beschuldiger_id))} betrapt ${esc(naam(b.beschuldigde_id))}!</h2></div></div>
       <div class="naam-chips">${d.map((x) => `<span class="${x.rol === 'eerste' ? 'eerste' : ''}">${esc(naam(x.speler_id))}${x.rol === 'eerste' ? ' · betrapper' : ''}</span>`).join('')}<span style="background:transparent;color:var(--faint)">zagen het ook</span></div>
-      <p>Zag jij het ook? Klopt het, dan +2 voor jou; klopt het niet, −1. Meedoen kan tot ${esc(naam(b.beschuldigde_id))} zelf kiest.</p>
+      <p>Zag jij het ook? Klopt het, dan +2 voor jou; klopt het niet, −2. Meedoen kan tot ${esc(naam(b.beschuldigde_id))} zelf kiest. Zolang dit loopt, staat jullie opdrachtklok stil.</p>
       <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Later</button><button class="btn goud klein" data-a="meedoen" data-id="${b.id}">Ik zag het ook!</button></div>`;
   } else if (sh.type === 'open-besch') {
     const b = S.besch.find((x) => x.id === sh.id);
@@ -897,14 +981,14 @@ function vSheet() {
     inner = `<div class="ob-kop"><span>${b.eerste_beschuldiger_id === me?.id ? 'Jij betrapt' : `${esc(naam(b.eerste_beschuldiger_id))} betrapt`}</span><h2>${wie}</h2><span class="ob-stempel">BETRAPT?</span></div>
       <p style="text-align:center">Zeg nu hardop wat je denkt dat de opdracht is. ${wie} krijgt een melding en kiest zelf: <b style="color:var(--text)">Je hebt me!</b> of <b style="color:var(--text)">Mooi niet!</b></p>
       <div><div class="mee-rij" style="color:var(--faint);font-size:13px"><span>Zagen het</span><span>klopt / klopt niet</span></div>
-        ${d.map((x) => `<div class="mee-rij"><span>${x.speler_id === me?.id ? 'Jij' : esc(naam(x.speler_id))} <span style="color:var(--goud)">${x.rol === 'eerste' ? '· eerste' : ''}</span></span><span>${x.rol === 'eerste' ? '+5 / −2 of meer' : '+2 / −1'}</span></div>`).join('')}</div>
-      <p style="font-size:13px;color:var(--faint)">Meedoen kan tot ${wie} kiest. Er loopt geen teller. Terugtrekken kan niet.</p>
+        ${d.map((x) => `<div class="mee-rij"><span>${x.speler_id === me?.id ? 'Jij' : esc(naam(x.speler_id))} <span style="color:var(--goud)">${x.rol === 'eerste' ? '· eerste' : ''}</span></span><span>${x.rol === 'eerste' ? '+6 / −3' : '+2 / −2'}</span></div>`).join('')}</div>
+      <p style="font-size:13px;color:var(--faint)">Meedoen kan tot ${wie} kiest. Terugtrekken kan niet. Zolang dit loopt, staat jullie opdrachtklok stil.</p>
       <div class="ob-wacht"><i></i>Wachten tot ${wie} kiest…</div>
       <button class="btn ghost klein" data-a="sheet-dicht">Terug naar het spel</button>`;
   } else if (sh.type === 'spelermenu') {
     const p = speler(sh.id), inSpel = S.sessie.status === 'spel';
     inner = `<h2>${esc(p?.naam)}</h2>
-      ${inSpel ? `<button class="btn klein" data-a="extra-joker" data-id="${sh.id}">Nog een keer laten wisselen</button><p>Bijvoorbeeld als iemand per ongeluk zijn scherm liet zien.</p>` : ''}
+      ${inSpel ? `<button class="btn klein" data-a="extra-joker" data-id="${sh.id}">Een gratis wissel geven</button><p>Bijvoorbeeld als iemand per ongeluk zijn scherm liet zien.</p>` : ''}
       <button class="btn klein" style="border-color:var(--rood-rand);color:var(--rood-t)" data-a="verwijder" data-id="${sh.id}">Verwijderen van tafel</button>
       <button class="btn ghost" data-a="sheet-dicht">Annuleren</button>`;
   } else if (sh.type === 'beeindig') {
@@ -920,7 +1004,7 @@ function vSheet() {
     inner = `<h2>${esc(sh.naam)} zit al aan tafel</h2><p>Ben jij dat, op een nieuw toestel (bijvoorbeeld omdat je telefoon leeg is)?</p>
       <button class="btn goud" data-a="join-overname">Ja, ik ben ${esc(sh.naam)}</button><button class="btn" data-a="join-nieuw">Nee, ik ben iemand anders</button>`;
   } else if (sh.type === 'missies') {
-    inner = `<h2>Alle opdrachten</h2>${(S.onthulling || []).map((o) => { const [c, t] = status(o); return `<div style="padding:14px;border-radius:16px;background:var(--s1);display:flex;flex-direction:column;gap:4px"><b>${esc(o.naam)} <span style="font-weight:400;color:${c === 'good' ? 'var(--goud)' : c === 'bad' ? 'var(--rood-t)' : 'var(--faint)'}">· ${t}</span></b>${(o.eerdere || []).map((e) => `<span style="color:var(--muted);font-size:15px">${esc(e.tekst)} <span style="color:var(--goud)">· geflikt, ${e.punten} pt</span></span>`).join('')}<span style="color:var(--muted);font-size:15px">${esc(o.tekst)}</span>${o.betrapt_door ? `<span style="font-size:13px;color:var(--faint)">Betrapt door ${esc(o.betrapt_door.eerste || '?')}${o.betrapt_door.ook?.length ? `, ${esc(namenLijst(o.betrapt_door.ook))} zag${o.betrapt_door.ook.length > 1 ? 'en' : ''} het ook` : ''}</span>` : ''}</div>`; }).join('')}
+    inner = `<h2>Alle opdrachten</h2>${(S.onthulling || []).map((p) => `<div style="padding:14px;border-radius:16px;background:var(--s1);display:flex;flex-direction:column;gap:6px"><b>${esc(p.naam)} <span style="font-weight:400;color:var(--faint)">· ${p.totaal} punten</span></b>${(p.opdrachten || []).map((o) => { const [c, t] = status(o); return `<span style="color:var(--muted);font-size:15px">${esc(o.tekst)} <span style="color:${c === 'good' ? 'var(--goud)' : c === 'bad' ? 'var(--rood-t)' : 'var(--faint)'}">· ${t}, ${fmtPt(o.punten)}</span></span>`; }).join('') || '<span style="color:var(--faint)">Geen opdrachten</span>'}</div>`).join('')}
       <button class="btn ghost" data-a="sheet-dicht">Sluiten</button>`;
   }
   const key = sh.type + (sh.id || ''), nieuw = key !== vSheet.laatste; vSheet.laatste = key;
@@ -957,10 +1041,12 @@ function tik() {
     // W5: wie betrapt is, trilt elke 15 seconden tot hij kiest
     if (b.beschuldigde_id === ik()?.id && heeftCeremonie() && Date.now() - (tik.gezoemd || 0) >= HERINNER) { tik.gezoemd = Date.now(); tril(TRIL.betrapt); }
   }
-  document.querySelectorAll('[data-jokertot]').forEach((e) => { const ms = Number(e.dataset.jokertot) - nu(); if (ms <= 0) rerender = true; else e.textContent = e.dataset.min ? String(Math.max(1, Math.ceil(ms / 60000))) : fmtMin(ms); });
-  document.querySelectorAll('[data-tijdblok]').forEach((e) => { const ms = Number(e.dataset.tijdblok) - nu(); e.classList.toggle('rood', ms < 5 * 60000); const bk = e.querySelector('[data-tijdbalk]'); if (bk) bk.style.width = Math.min(100, Math.max(0, 100 - (ms / SPELDUUR) * 100)) + '%'; });
+  document.querySelectorAll('[data-tijdblok]').forEach((e) => { const ms = Number(e.dataset.tijdblok) - nu(); if (ms <= LAATSTE10 && !e.classList.contains('rood')) rerender = true; e.classList.toggle('rood', ms <= LAATSTE10); const bk = e.querySelector('[data-tijdbalk]'); if (bk) bk.style.width = Math.min(100, Math.max(0, 100 - (ms / SPELDUUR) * 100)) + '%'; });
   document.querySelectorAll('[data-speltijd]').forEach((e) => { const ms = Number(e.dataset.speltijd) - nu(); e.textContent = fmtMin(ms); if (ms <= 0 && !tik.eindPing) { tik.eindPing = true; ping(); } });
-  document.querySelectorAll('[data-waard]').forEach((e) => { const v = String(tijdpunten(Number(e.dataset.waard), nu())); if (e.textContent !== v) e.textContent = v; });
+  document.querySelectorAll('[data-waard]').forEach((e) => { const v = String(punten8(missieSec())); if (e.textContent !== v) e.textContent = v; });
+  document.querySelectorAll('[data-wacht]').forEach((e) => { const ms = Number(e.dataset.wacht) - nu(); e.textContent = fmtMin(ms); if (ms <= 0 && !tik.wachtLaad) { tik.wachtLaad = true; laadMissie().then(() => { tik.wachtLaad = false; render(); }); } });
+  document.querySelectorAll('[data-wachtbalk]').forEach((e) => { e.style.width = Math.max(0, Math.min(100, (Number(e.dataset.wachtbalk) - nu()) / 600)) + '%'; });
+  if (S.briefje && S.briefje.tot <= nu()) { S.briefje = null; rerender = true; }
   if (rerender) return render();
   tikTimer = setTimeout(tik, 250);
 }
@@ -983,21 +1069,21 @@ async function laadAlles() {
   if (ses.error || spl.error) { console.warn(ses.error || spl.error); return; }
   if (!ses.data) return verlaat(S.eersteLaad ? null : 'Deze avond bestaat niet meer, of je bent van tafel gehaald.');
   if (ses.data.status === 'geannuleerd') return verlaat('De host heeft de avond geannuleerd.');
-  const vorig = { status: S.sessie?.status, ontm: ik()?.ontmaskerd, als: ik()?.id, stap: S.sessie && `${S.sessie.onthul_index}${S.sessie.onthul_stap}` };
+  const vorig = { status: S.sessie?.status, ost: ik()?.opdracht_status, als: ik()?.id, stap: S.sessie && `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}`, versie: S.sessie?.onthul_versie };
   S.sessie = ses.data; S.spelers = spl.data || []; S.deel = dee.data || []; S.overnames = ove.data || [];
   const nieuweBesch = bes.data || [];
   if (!ik()) return verlaat(S.eersteLaad ? null : 'Je zit niet meer aan deze tafel.');
   meldingen(nieuweBesch);
   S.besch = nieuweBesch;
   ls.set('sessie', { sid, code: S.sessie.code });
-  if (S.sessie.status === 'spel' && (!S.missie || vorig.status !== 'spel' || vorig.ontm !== ik().ontmaskerd || vorig.als !== ik().id)) await laadMissie();
   const beschSleutel = S.besch.map((b) => b.id + b.status + b.toch_raak).join();
-  if (['onthulling', 'einde'].includes(S.sessie.status) && (!S.onthulling || vorig.status !== S.sessie.status || laadAlles.besch !== beschSleutel)) {
-    laadAlles.besch = beschSleutel;
+  if (S.sessie.status === 'spel' && (!S.missie || vorig.status !== 'spel' || vorig.ost !== ik().opdracht_status || vorig.als !== ik().id || laadAlles.besch !== beschSleutel)) await laadMissie();
+  if (['onthulling', 'einde'].includes(S.sessie.status) && (!S.onthulling || vorig.status !== S.sessie.status || laadAlles.besch !== beschSleutel || vorig.versie !== S.sessie.onthul_versie)) {
     try { S.onthulling = await rpc('onthulling_data', { p_sessie: sid }); } catch (e) { console.warn(e); }
   }
-  if (S.sessie.status === 'onthulling' && vorig.stap !== `${S.sessie.onthul_index}${S.sessie.onthul_stap}` && S.sessie.onthul_stap === 'missie' && isHost()) {
-    const d = huidig().data; if (d && (d.voltooid || d.ontmaskerd)) setTimeout(bonk, 520); if (d && d.voltooid && !d.ontmaskerd) setTimeout(() => feest(true), 900);
+  laadAlles.besch = beschSleutel;
+  if (S.sessie.status === 'onthulling' && vorig.stap !== `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}` && S.sessie.onthul_stap === 'missie' && isHost()) {
+    const h = huidig(), o = h.data?.opdrachten?.[h.j]; if (o) setTimeout(bonk, 520); if (o?.uitkomst === 'geflikt') setTimeout(() => feest(true), 900);
   }
   if (S.sessie.status === 'spel' && vorig.status === 'lobby') { S.uitlegStap = 0; S.envelop = 'dicht'; }
   if (S.sessie.status === 'lobby' && vorig.status && vorig.status !== 'lobby') { S.missie = null; S.onthulling = null; S.uitslag = null; S.sheet = null; tik.eindPing = false; } // W12: nieuwe ronde
@@ -1017,7 +1103,14 @@ function laadNu() {
   return laadtBezig;
 }
 const planLaad = () => { clearTimeout(laadTimer); laadTimer = setTimeout(laadNu, 120); };
-async function laadMissie() { try { S.missie = await rpc('mijn_missie', { p_sessie: S.sid }); } catch (e) { S.fout = foutTekst(e); } }
+async function laadMissie() {
+  try {
+    const was = S.missie?.status, m = await rpc('mijn_missie', { p_sessie: S.sid });
+    S.missie = m; S.missieOp = nu();
+    // D15: na de minuut wachten een melding in de app
+    if (was === 'wacht' && m?.status === 'actief') { S.nieuwMelding = Date.now(); tril(TRIL.melding); }
+  } catch (e) { S.fout = foutTekst(e); }
+}
 
 function meldingen(nieuw) {
   const me = ik(); if (!me) return;
@@ -1036,9 +1129,9 @@ function meldingen(nieuw) {
       S.uitslag = {
         id: b.id, goed: b.status === 'toegegeven', wie: naam(b.beschuldigde_id), wieId: b.beschuldigde_id,
         titel: b.status === 'toegegeven' ? `${wie}: “Je hebt me!”` : `${wie}: “Mooi niet!”`,
-        sub: b.status === 'toegegeven' ? (b.beschuldigde_id === me.id ? 'Je opdracht is mislukt. Betrappen mag je nog wel.' : 'De opdracht is mislukt. Betrappen mag nog wel.') : b.door_host ? 'Gesloten door de host. Er wordt gewoon doorgespeeld.' : 'Er wordt gewoon doorgespeeld. Bij de onthulling checkt de tafel of dat eerlijk was.',
+        sub: b.status === 'toegegeven' ? (b.beschuldigde_id === me.id ? 'Dat kost je 5 punten. Over een minuut krijg je een nieuwe opdracht.' : `Dat kost ${naam(b.beschuldigde_id)} 5 punten. Over een minuut krijgt ${vnw(speler(b.beschuldigde_id)).hij} een nieuwe opdracht.`) : b.door_host ? 'Gesloten door de host. Er wordt gewoon doorgespeeld.' : `Er wordt gewoon doorgespeeld. Had ${vnw(speler(b.beschuldigde_id)).hij} het toch? Dan wordt het bij de onthulling rechtgezet.`,
         rijen: [...d.sort((x, y) => (x.rol === 'eerste' ? -1 : 1)).map((x) => ({ naam: x.speler_id === me.id ? 'Jij' : naam(x.speler_id), rol: x.rol === 'eerste' ? 'riep Betrap!' : 'zag het ook', pt: x.punten })),
-          { naam: b.beschuldigde_id === me.id ? 'Jij' : naam(b.beschuldigde_id), rol: b.status === 'toegegeven' ? 'opdracht' : 'speelt door', pt: b.status === 'toegegeven' ? 0 : null }],
+          { naam: b.beschuldigde_id === me.id ? 'Jij' : naam(b.beschuldigde_id), rol: b.status === 'toegegeven' ? 'betrapt' : 'speelt door', pt: b.status === 'toegegeven' ? -5 : null }],
       };
       // W6: de uitslag blijft staan tot je tikt
       if (S.sheet && ['melding', 'open-besch'].includes(S.sheet.type) && S.sheet.id === b.id) S.sheet = null;
@@ -1221,12 +1314,22 @@ const ACTIES = {
   menu: () => { S.sheet = { type: 'menu' }; },
   voltooid: () => { S.sheet = { type: 'voltooid', getuigen: [] }; },
   getuige: (el) => { const g = S.sheet.getuigen, id = el.dataset.id; S.sheet.getuigen = g.includes(id) ? g.filter((x) => x !== id) : [...g, id]; },
-  'voltooid-ok': () => doe(async () => { await rpc('markeer_voltooid', { p_sessie: S.sid, p_getuigen: S.sheet.getuigen }); S.sheet = null; await laadMissie(); }),
-  'voltooid-ongedaan': () => doe(async () => { await rpc('markeer_voltooid', { p_sessie: S.sid, p_getuigen: [], p_ongedaan: true }); await laadMissie(); }),
-  'nieuwe-opdracht': () => { S.sheet = { type: 'nieuwe-opdracht' }; },
-  'nieuwe-opdracht-ok': () => doe(async () => { await rpc('nieuwe_opdracht', { p_sessie: S.sid }); S.sheet = null; await laadMissie(); toast('Nieuwe opdracht', 'Je vorige is veilig. Houd je dossier vast om de nieuwe te lezen.', 4000); }),
+  'voltooid-ok': () => doe(async () => {
+    await rpc('markeer_voltooid', { p_sessie: S.sid, p_getuigen: S.sheet.getuigen }); S.sheet = null; await laadMissie();
+    // D8: discreet: alleen een klein grijs briefje
+    S.briefje = { punten: S.missie?.laatste?.punten ?? 0, nieuw: S.missie?.status === 'actief', tot: nu() + 8000 };
+  }),
+  'kan-niet': () => { S.sheet = { type: 'kan-niet' }; },
+  'kan-niet-ok': (el) => doe(async () => { await rpc('kan_niet', { p_sessie: S.sid, p_reden: el.dataset.val }); S.sheet = null; await laadMissie();
+    toast(S.missie?.status === 'actief' ? 'Nieuwe opdracht' : 'Dit was je laatste opdracht', S.missie?.status === 'actief' ? 'Houd je dossier vast om hem te lezen.' : 'Betrappen kan nog tot het eind.', 3500); }),
+  'kan-niet-oordeel': (el) => doe(async () => { await rpc('host_kan_niet', { p_opdracht: el.dataset.id, p_onterecht: el.dataset.val === 'onterecht' }); await laadNu(); }),
+  'onthul-naar': (el) => doe(() => rpc('onthul_naar', { p_sessie: S.sid, p_opdracht: Number(el.dataset.i) })),
+  'nieuw-oke': () => { S.nieuwMelding = false; },
+  beperking: (el) => { const c = ls.get('beperkingen', []) || [], v = el.dataset.val; ls.set('beperkingen', c.includes(v) ? c.filter((x) => x !== v) : [...c, v]); },
+  'profiel-klaar': () => { ls.set('profiel.gezien', true); START.profiel = true; if (S.view === 'profiel') { S.view = S.terug || 'home'; zetBeperkingen(S.sid); } },
+  profiel: () => { S.sheet = null; S.terug = S.view; S.view = 'profiel'; },
   joker: () => { S.sheet = { type: 'joker' }; },
-  'joker-ok': () => doe(async () => { await rpc('gebruik_joker', { p_sessie: S.sid }); S.sheet = null; await laadMissie(); toast('Nieuwe opdracht', 'Houd je kaart vast om hem te lezen.', 3500); }),
+  'joker-ok': () => doe(async () => { await rpc('gebruik_joker', { p_sessie: S.sid }); S.sheet = null; await laadMissie(); toast('Nieuwe opdracht', 'Houd je dossier vast om hem te lezen.', 3500); }),
   betrap: (el) => { zoemer(); return ACTIES.betrap2(el); },
   betrap2: (el) => doe(async () => { const r = await rpc('beschuldig', { p_sessie: S.sid, p_beschuldigde: el.dataset.id }); tril(TRIL.tik); await laadNu(); S.sheet = { type: 'open-besch', id: r.beschuldiging_id }; }),
   meedoen: (el) => doe(async () => { await rpc('meedoen', { p_beschuldiging: el.dataset.id }); await laadNu(); S.sheet = { type: 'open-besch', id: el.dataset.id }; }),
@@ -1265,7 +1368,7 @@ const ACTIES = {
   'test-als': (el) => doe(async () => {
     if (el.dataset.id === ik()?.id) return;
     await rpc('test_wissel', { p_sessie: S.sid, p_speler: el.dataset.id });
-    S.sheet = null; S.uitslag = null; S.missie = null; S.eersteLaad = true; S.gezien = new Set(); S.bevestig = null;
+    S.sheet = null; S.uitslag = null; S.missie = null; S.briefje = null; S.nieuwMelding = false; S.eersteLaad = true; S.gezien = new Set(); S.bevestig = null;
     if (S.vasthouden) toonMissie(false);
     await laadNu();
     const me = ik(), b = openBesch().find((x) => x.beschuldigde_id !== me?.id && !doetMee(x.id));
@@ -1278,6 +1381,7 @@ const ACTIES = {
 };
 
 async function zetProfiel(sid) {
+  zetBeperkingen(sid);
   try { await rpc('zet_profiel', { p_sessie: sid, p_geslacht: S.form.geslacht, p_avatar: S.form.avatar ?? 0 }); } catch (e) { console.warn('profiel', e); }
 }
 async function joinMet(keuze) {
@@ -1356,7 +1460,7 @@ document.addEventListener('contextmenu', (ev) => { if (!ev.target.closest('input
 document.addEventListener('selectstart', (ev) => { if (!ev.target.closest?.('input, textarea')) ev.preventDefault(); });
 document.addEventListener('dragstart', (ev) => ev.preventDefault());
 
-// Vasthouden om de missie te tonen (max. 5 seconden)
+// Vasthouden om de opdracht te tonen: open zolang je vasthoudt (D11, geen timer)
 const VASTHOUD = '#leesstrook, #checkmissie, #envpapier.leesbaar';
 function toonMissie(aan) {
   clearTimeout(leesTimer);
@@ -1364,7 +1468,6 @@ function toonMissie(aan) {
   document.querySelectorAll(VASTHOUD).forEach((k) => k.classList.toggle('toon', aan));
   document.querySelectorAll('#missiekaart, .accused .acc-dossier').forEach((k) => k.classList.toggle('toon', aan));
   document.getElementById('missiewrap')?.classList.toggle('toon-dim', aan);
-  if (aan) leesTimer = setTimeout(() => toonMissie(false), LEESTIJD);
   if (!aan && S.renderWacht) { S.renderWacht = false; render(); }
 }
 document.addEventListener('pointerdown', (ev) => { if (ev.target.closest(VASTHOUD)) { ev.preventDefault(); toonMissie(true); } });

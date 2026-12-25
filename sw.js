@@ -1,5 +1,5 @@
 // Service worker: app-schil offline beschikbaar, data altijd live via Supabase.
-const VERSIE = 'ljno-v19';
+const VERSIE = 'ljno-v20';
 const SCHIL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'lib/qrcode.js', 'manifest.webmanifest',
   'icons/logo-v4.svg', 'icons/logo-v4-32.png', 'icons/logo-v4-192.png', 'icons/logo-v4-512.png', 'icons/logo-v4-apple-touch.png', 'favicon.ico'];
 
@@ -28,13 +28,13 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { tekst: e.data && e.data.text() }; }
-  const patroon = d.soort === 'betrap' ? [350, 120, 350] : [600, 150, 600, 150, 600];
+  const patroon = ['betrap', 'nieuw'].includes(d.soort) ? [350, 120, 350] : [600, 150, 600, 150, 600];
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
     const zichtbaar = cs.find((c) => c.visibilityState === 'visible');
     if (zichtbaar) { zichtbaar.postMessage({ soort: 'tril', patroon }); return; } // app is open: alleen trillen
     return self.registration.showNotification(d.titel || 'Betrapt!', {
       body: d.tekst || '', tag: d.tag || 'betrapt', renotify: true, vibrate: patroon,
-      icon: 'icons/logo-v4-192.png', badge: 'icons/logo-v4-192.png', requireInteraction: d.soort !== 'betrap',
+      icon: 'icons/logo-v4-192.png', badge: 'icons/logo-v4-192.png', requireInteraction: ['betrapt', 'herinnering'].includes(d.soort),
       data: { url: self.registration.scope },
     });
   }));
