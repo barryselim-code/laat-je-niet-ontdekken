@@ -9,6 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
+const APPVERSIE = 'v24';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -1002,7 +1003,8 @@ function vSheet() {
       : `<button class="btn ghost klein" data-a="verlaat">Tafel verlaten</button>`}
       ${!S.sid ? `<button class="btn ghost klein" data-a="testomgeving">Testomgeving</button>` : ''}
       <button class="btn klein mn-sluit" data-a="app-sluiten">App sluiten</button>
-      <button class="btn ghost" data-a="sheet-dicht">Terug</button>`;
+      <button class="btn ghost" data-a="sheet-dicht">Terug</button>
+      <span class="mn-versie">versie ${APPVERSIE}</span>`;
   } else if (sh.type === 'testpin') {
     inner = `<h2>Testomgeving</h2><p>Vul de pincode in.</p>
       <input class="input pin" id="f-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="Pincode">
@@ -1680,7 +1682,21 @@ window.addEventListener('popstate', () => {
 // ---------- opstarten ----------
 async function start() {
   render();
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // Bij elke keer openen of terugkomen in de app: kijk of er een nieuwe versie is
+      const check = () => { try { reg.update(); } catch {} };
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+      setInterval(check, 5 * 60 * 1000);
+    }).catch(() => {});
+    // Nieuwe versie actief: herladen op een rustig moment (niet terwijl je je dossier vasthoudt of een venster open hebt)
+    let had = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!had) { had = true; return; }
+      const herlaad = () => { if (S.vasthouden || S.sheet || S.bevestig || REC) return setTimeout(herlaad, 2000); location.reload(); };
+      herlaad();
+    });
+  }
   const p = new URLSearchParams(location.search);
   if (p.get('code')) { S.form.code = p.get('code').toUpperCase().slice(0, 4); history.replaceState(null, '', location.pathname); }
   S.form.spelerNaam = S.form.hostNaam = ls.get('naam', '') || '';

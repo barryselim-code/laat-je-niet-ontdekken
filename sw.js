@@ -1,10 +1,10 @@
 // Service worker: app-schil offline beschikbaar, data altijd live via Supabase.
-const VERSIE = 'ljno-v23';
+const VERSIE = 'ljno-v24';
 const SCHIL = ['./', 'index.html', 'app.css', 'app.js', 'config.js', 'lib/qrcode.js', 'manifest.webmanifest',
   'icons/logo-v4.svg', 'icons/logo-v4-32.png', 'icons/logo-v4-192.png', 'icons/logo-v4-512.png', 'icons/logo-v4-apple-touch.png', 'favicon.ico'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSIE).then((c) => c.addAll(SCHIL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSIE).then((c) => c.addAll(SCHIL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSIE).map((k) => caches.delete(k))))
@@ -18,7 +18,8 @@ self.addEventListener('fetch', (e) => {
   const cdn = /cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url.hostname);
   if (!vanMij && !cdn) return;
   // netwerk eerst (zodat updates direct binnenkomen), cache als terugval
-  e.respondWith(fetch(e.request).then((res) => {
+  // eigen bestanden altijd bij GitHub nachecken (anders bewaart de telefoon ze tot 10 minuten)
+  e.respondWith(fetch(e.request, vanMij ? { cache: 'no-cache' } : undefined).then((res) => {
     if (res.ok || res.type === 'opaque') { const kopie = res.clone(); caches.open(VERSIE).then((c) => c.put(e.request, kopie)); }
     return res;
   }).catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))));

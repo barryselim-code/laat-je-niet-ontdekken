@@ -1179,3 +1179,4 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .pf-donker .btn.rood { background: var(--goud); color: var(--op-goud); border-color: var(--goud); box-shadow: none; }
 .pf-donker .iconbtn { color: var(--text); }
 .opn-tijd { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; }
+.mn-versie { display: block; text-align: center; font-size: 12px; color: var(--faint); margin-top: 2px; }
