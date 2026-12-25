@@ -229,6 +229,7 @@ function render() {
   $app.innerHTML = (test ? vTestbalk() : '') + html + vOverlay() + vUitslag() + vSheet() + vToasts();
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(...sel); } catch {} } }
   if (S.view === 'sessie' && S.sessie?.status === 'lobby') tekenQR();
+  if (typeof histSync === 'function') histSync();
   tik();
 }
 
@@ -459,11 +460,11 @@ const BEPERKINGEN = [['eten', 'Ik eet niet mee', 'Geen opdrachten met eten.'], [
   ['reiken', 'Reiken of spullen verplaatsen lukt me niet goed', 'Niets over tafel aangeven, schuiven of bij iemand neerleggen.'],
   ['bord', 'Liever niemand aan mijn bord', 'Anderen krijgen geen opdracht waarbij ze aan jouw eten komen.']];
 function vProfiel(start) {
-  const mijn = ls.get('beperkingen', []) || [];
-  return `<main class="screen licht profiel-scherm">
+  const mijn = ls.get('beperkingen', []) || [], donker = !start && S.view !== 'sessie' && S.sid && ['spel', 'onthulling', 'scorebord'].includes(S.sessie?.status);
+  return `<main class="screen ${donker ? 'pf-donker' : 'licht'} profiel-scherm">
     <div class="kop-terug" style="justify-content:space-between"><span class="pf-stempel">ALLEEN VOOR JOU</span>${start ? `<button class="btn ghost klein" style="width:auto" data-a="profiel-klaar">Overslaan</button>` : `<button class="iconbtn" data-a="profiel-klaar" aria-label="Terug">${I.terug}</button>`}</div>
     <div class="body">
-      <h1 class="titel-serif" style="color:var(--kerstrood)">Waar moeten we rekening mee houden?</h1>
+      <h1 class="titel-serif pf-titel">Waar moeten we rekening mee houden?</h1>
       <p class="pf-p">Vink aan wat voor jou geldt. Je krijgt dan geen opdrachten die daar niet bij passen, en niemand krijgt een opdracht waarbij dat met jou moet. Niemand anders ziet wat je hier aanvinkt.</p>
       <div class="pf-lijst">${BEPERKINGEN.map(([k, t, u]) => `<button class="pf-rij" role="checkbox" aria-checked="${mijn.includes(k)}" data-a="beperking" data-val="${k}"><span class="pf-vink">${mijn.includes(k) ? I.vink : ''}</span><span><b>${t}</b><small>${u}</small></span></button>`).join('')}</div>
       <p class="pf-noot">Onthouden op deze telefoon. Aanpassen kan altijd via het menu (⋯).</p>
@@ -1283,7 +1284,7 @@ async function eigenBuffer(ctx) {
   const buf = await new Promise((ok, nee) => { const p = ctx.decodeAudioData(bin.buffer, ok, nee); p?.catch?.(nee); });
   const x = buf.getChannelData(0); let piek = 0; for (let i = 0; i < x.length; i++) piek = Math.max(piek, Math.abs(x[i]));
   let start = 0; const drempel = piek * 0.12; while (start < x.length && Math.abs(x[start]) < drempel) start++;
-  EIGEN_BUF = { d, buf, start: Math.max(0, start / buf.sampleRate - 0.02), gain: piek > 0 ? Math.min(6, 0.7 / piek) : 1 };
+  EIGEN_BUF = { d, buf, start: Math.max(0, start / buf.sampleRate - 0.02), gain: piek > 0 ? Math.min(1.5, 0.7 / piek) : 1 };
   return EIGEN_BUF;
 }
 function speelEigen(ctx) {
@@ -1300,7 +1301,7 @@ async function startOpname() {
   if (REC) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { toast('Opnemen lukt hier niet', 'Deze browser kan geen geluid opnemen. Kies een van de zoemers.', 5000); return; }
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false } }); }
   catch { toast('Geen toegang tot je microfoon', 'Sta de microfoon toe voor Betrapt! in de instellingen van je telefoon, dan kun je een eigen zoemer opnemen.', 6000); return; }
   const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg;codecs=opus'].find((t) => MediaRecorder.isTypeSupported?.(t));
   let mr; try { mr = new MediaRecorder(stream, type ? { mimeType: type, audioBitsPerSecond: 64000 } : undefined); } catch { mr = new MediaRecorder(stream); }
@@ -1309,18 +1310,51 @@ async function startOpname() {
   mr.onstop = () => {
     stream.getTracks().forEach((t) => t.stop()); clearTimeout(REC?.t); REC = null;
     const blob = new Blob(delen, { type: mr.mimeType || type || 'audio/webm' });
-    if (blob.size < 500) { toast('Niks opgenomen', 'Probeer het nog eens, iets dichter bij de microfoon.', 4000); render(); return; }
-    const fr = new FileReader();
-    fr.onload = () => {
-      try { localStorage.setItem('ta.zoemer.eigen', JSON.stringify(fr.result)); } catch { toast('Opname te groot', 'Probeer een kortere opname.', 4000); render(); return; }
+    verwerkOpname(blob).then((url) => {
+      if (!url) { toast('Geen geluid gehoord', 'Er is niks bewaard. Maak je geluid wat harder, dicht bij de microfoon.', 5000); render(); return; }
+      try { localStorage.setItem('ta.zoemer.eigen', JSON.stringify(url)); } catch { toast('Opname te groot', 'Probeer een kortere opname.', 4000); render(); return; }
       EIGEN_BUF = null; ls.set('zoemer', EIGEN); if (!geluidAan()) ls.set('geluid', 'aan');
       render(); zoemer(EIGEN);
-    };
-    fr.readAsDataURL(blob);
+    }).catch(() => { toast('Opname mislukt', 'Probeer het nog eens.', 4000); render(); });
   };
-  mr.start(); tril(TRIL.tik);
+  mr.start();
   REC = { mr, t: setTimeout(stopOpname, OPNAME_MAX) };
   render();
+}
+// Opname schoonmaken: alleen echt geluid bewaren. Stiltes (begin, eind en pauzes langer dan 0,2 s) eruit,
+// zacht geruis en galm weggedrukt (noise gate), volume gelijkgetrokken. Bewaard als korte WAV (mono 22 kHz).
+async function verwerkOpname(blob) {
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  try {
+    const buf = await new Promise((ok, nee) => { blob.arrayBuffer().then((ab) => { const p = ac.decodeAudioData(ab, ok, nee); p?.catch?.(nee); }, nee); });
+    const sr = 22050, len = Math.max(1, Math.ceil(buf.duration * sr));
+    const off = new OfflineAudioContext(1, len, sr), src = off.createBufferSource();
+    src.buffer = buf; src.connect(off.destination); src.start();
+    const x = (await off.startRendering()).getChannelData(0);
+    const ven = Math.round(sr * 0.02), n = Math.floor(x.length / ven), rms = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let t = 0; for (let j = i * ven; j < (i + 1) * ven; j++) t += x[j] * x[j]; rms[i] = Math.sqrt(t / ven); }
+    const sorted = Array.from(rms).sort((a, b) => a - b), ruis = sorted[Math.floor(n * 0.2)] || 0, piek = sorted[n - 1] || 0;
+    if (piek < 0.02 || piek < ruis * 4) return null;                       // niks boven het achtergrondgeruis
+    const drempel = Math.max(ruis * 2.5, piek * 0.15);
+    const aan = Array.from(rms, (r) => r >= drempel);
+    for (let i = 0; i < n; i++) if (aan[i]) { if (i > 0) aan[i - 1] = aan[i - 1] || 'rand'; }  // een venster aanloop
+    for (let i = n - 1; i >= 0; i--) if (aan[i] === true && i < n - 1 && !aan[i + 1]) aan[i + 1] = 'rand';  // en uitloop
+    const uit = []; let stil = 0;
+    for (let i = 0; i < n; i++) {
+      if (aan[i]) { stil = 0; for (let j = i * ven; j < (i + 1) * ven; j++) uit.push(x[j]); }
+      else if (uit.length && ++stil <= 4) for (let j = 0; j < ven; j++) uit.push(0);   // korte pauze (max 80 ms) blijft
+    }
+    while (uit.length && uit[uit.length - 1] === 0) uit.pop();
+    if (uit.length < sr * 0.08) return null;
+    let max = 0; for (const v of uit) max = Math.max(max, Math.abs(v));
+    const g = 0.9 / max, fade = Math.min(200, uit.length >> 2);
+    const dv = new DataView(new ArrayBuffer(44 + uit.length * 2)), w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
+    w(0, 'RIFF'); dv.setUint32(4, 36 + uit.length * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, uit.length * 2, true);
+    for (let i = 0; i < uit.length; i++) { const f = Math.min(1, i / fade, (uit.length - 1 - i) / fade); dv.setInt16(44 + i * 2, Math.max(-1, Math.min(1, uit[i] * g * f)) * 32767, true); }
+    const bytes = new Uint8Array(dv.buffer); let bin = ''; for (let i = 0; i < bytes.length; i += 8192) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 8192));
+    return 'data:audio/wav;base64,' + btoa(bin);
+  } finally { try { ac.close(); } catch {} }
 }
 function stopOpname() { try { if (REC?.mr.state === 'recording') REC.mr.stop(); } catch {} }
 function zoemerKeuze() {
@@ -1360,7 +1394,7 @@ async function doe(fn) {
 }
 const ACTIES = {
   view: (el) => { S.fout = null; S.view = el.dataset.v; },
-  speluitleg: () => { S.terug = S.view; S.view = 'speluitleg'; },
+  speluitleg: () => { S.sheet = null; S.terug = S.view; S.view = 'speluitleg'; window.scrollTo(0, 0); },
   'speluitleg-terug': () => { S.view = S.terug || 'home'; },
   'naar-home': () => verlaat(),
   set: (el) => { S.form[el.dataset.k] = el.dataset.val; },
@@ -1616,16 +1650,33 @@ async function pushKoppel() {
 // Een melding terwijl de app open is: alleen trillen (de service worker stuurt dit door)
 navigator.serviceWorker?.addEventListener?.('message', (ev) => { if (ev.data?.soort === 'tril') { tril(ev.data.patroon || TRIL.betrapt); planLaad(); } });
 
-// ---------- W13: terugknop sluit de app niet ----------
-let terugKlaar = false;
-function terugVangen() { if (terugKlaar) return; terugKlaar = true; try { history.pushState({ betrapt: 1 }, ''); } catch {} }
-document.addEventListener('pointerdown', terugVangen, { capture: true });
+// ---------- W13: terugknop gaat één scherm terug en sluit de app niet ----------
+// Elke laag (venster, uitslag, spelregels, beperkingen, formulier) krijgt een eigen stap in de geschiedenis,
+// plus één vangstap onderop. Stappen worden alleen na een tik toegevoegd: Chrome slaat stappen zonder tik over.
+let HIST = 0, NEGEER = 0, TIK = false;
+const SUBVIEW = ['speluitleg', 'profiel', 'nieuw', 'test', 'deelnemen', 'weg'];
+const lagen = () => (S.sheet ? 1 : 0) + (S.uitslag ? 1 : 0) + (SUBVIEW.includes(S.view) ? 1 : 0);
+function histSync() {
+  const wil = 1 + lagen();
+  if (TIK) while (HIST < wil) { try { history.pushState({ betrapt: HIST + 1 }, ''); HIST++; } catch { break; } }
+  if (HIST > wil && !NEGEER) { NEGEER = 1; const n = HIST - wil; HIST = wil; try { history.go(-n); } catch { NEGEER = 0; } }
+}
+document.addEventListener('pointerdown', () => { TIK = true; setTimeout(histSync, 0); }, { capture: true });
+document.addEventListener('click', () => setTimeout(histSync, 0));
+function terugEenLaag() {
+  if (S.sheet && S.sheet.type !== 'naambestaat') { S.sheet = null; return true; }
+  if (S.uitslag) { S.uitslag = null; return true; }
+  if (S.view === 'speluitleg') { S.view = S.terug || 'home'; return true; }
+  if (S.view === 'profiel') { ls.set('profiel.gezien', true); S.view = S.terug || 'home'; zetBeperkingen(S.sid); return true; }
+  if (['nieuw', 'test', 'deelnemen', 'weg'].includes(S.view)) { S.view = 'home'; return true; }
+  if (S.view === 'sessie' && S.sessie?.status === 'lobby' && ik() && !ik().gereed && (S.opstart || 0) > 0) { S.opstart--; return true; }
+  return false;
+}
 window.addEventListener('popstate', () => {
-  try { history.pushState({ betrapt: 1 }, ''); } catch {}
-  if (S.sheet && S.sheet.type !== 'naambestaat') S.sheet = null;
-  else if (S.uitslag) S.uitslag = null;
-  else if (S.view === 'speluitleg') S.view = S.terug || 'home';
-  else if (['nieuw', 'deelnemen', 'weg'].includes(S.view)) S.view = 'home';
+  if (NEGEER) { NEGEER = 0; return; }
+  HIST = Math.max(0, HIST - 1);
+  terugEenLaag();
+  if (HIST === 0) { try { history.pushState({ betrapt: 1 }, ''); HIST = 1; } catch {} TIK = false; }
   render();
 });
 

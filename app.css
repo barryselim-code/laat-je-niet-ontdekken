@@ -1164,3 +1164,17 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .gr-tag.ok { background: var(--den, #1F5C45); color: #fff; }
 .gr-tag svg { width: 14px; height: 14px; }
 @keyframes grPuls { 50% { opacity: .3; } }
+
+/* beperkingen tijdens het spel: donker */
+.pf-titel { color: var(--kerstrood); }
+.screen.pf-donker { background: var(--bg); color: var(--text); }
+.pf-donker .pf-titel { color: var(--goud); }
+.pf-donker .pf-p, .pf-donker .pf-noot { color: var(--muted); }
+.pf-donker .pf-stempel { color: var(--goud); border-color: var(--goud); }
+.pf-donker .pf-rij { background: var(--s2); border-color: var(--line2); color: var(--text); }
+.pf-donker .pf-rij small { color: var(--muted); }
+.pf-donker .pf-rij[aria-checked="true"] { border-color: var(--goud); background: var(--goud-tint); }
+.pf-donker .pf-vink { border-color: var(--line2); color: var(--op-goud); }
+.pf-donker .pf-rij[aria-checked="true"] .pf-vink { background: var(--goud); border-color: var(--goud); }
+.pf-donker .btn.rood { background: var(--goud); color: var(--op-goud); border-color: var(--goud); box-shadow: none; }
+.pf-donker .iconbtn { color: var(--text); }
