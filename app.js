@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v27';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v28';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -1150,7 +1150,7 @@ function vSheet() {
       ${!S.sid ? `<button class="btn ghost klein" data-a="testomgeving">Testomgeving</button>` : ''}
       <button class="btn klein mn-sluit" data-a="app-sluiten">App sluiten</button>
       <button class="btn ghost" data-a="sheet-dicht">Terug</button>
-      <span class="mn-versie">versie ${APPVERSIE}</span>`;
+      <span class="mn-versie">App ${APPVERSIE}${S.missiesVersie ? ` · Missies v${esc(S.missiesVersie)}` : ''}</span>`;
   } else if (sh.type === 'testpin') {
     inner = `<h2>Testomgeving</h2><p>Vul de pincode in.</p>
       <input class="input pin" id="f-pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" aria-label="Pincode">
@@ -1674,7 +1674,10 @@ const ACTIES = {
   zegel: () => { if (S.envelop !== 'dicht' || S.envAnim) return; openEnvelop(); },
   'naar-missie': () => { ls.set(ceremonieKey(), true); },
   start: () => doe(() => rpc('start_spel', { p_sessie: S.sid })),
-  menu: () => { S.sheet = { type: 'menu' }; },
+  menu: () => {
+    S.sheet = { type: 'menu' };
+    if (!S.missiesVersie && sb) rpc('missies_versie').then((v) => { if (v) { S.missiesVersie = v; render(); } }).catch(() => {});
+  },
   voltooid: () => { S.sheet = { type: 'voltooid', getuigen: [] }; },
   getuige: (el) => { const g = S.sheet.getuigen, id = el.dataset.id; S.sheet.getuigen = g.includes(id) ? g.filter((x) => x !== id) : [...g, id]; },
   'voltooid-ok': () => doe(async () => {

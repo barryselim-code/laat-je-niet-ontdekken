@@ -88,6 +88,9 @@ begin
   select * into r from extensions.http_get(v_url || '?t=' || extract(epoch from now())::bigint);
   if r.status <> 200 then raise exception 'download_mislukt (status %)', r.status; end if;
   v_res := geheim.importeer_tekst(r.content);
+  -- versie van missies.json onthouden (getoond onderin het menu van de app)
+  insert into geheim.config (sleutel, waarde) values ('missies_versie', coalesce(r.content::json->>'versie', '?'))
+  on conflict (sleutel) do update set waarde = excluded.waarde;
   return json_build_object('geimporteerd', v_res->'geimporteerd',
                            'overgeslagen', json_array_length(v_res->'fouten'),
                            'redenen', (select coalesce(json_agg(distinct f->>'reden'), '[]') from json_array_elements(v_res->'fouten') f),
@@ -95,5 +98,13 @@ begin
 end $$;
 
 revoke execute on function geheim.normaliseer(jsonb), geheim.importeer_tekst(text), geheim.ontxor(text, text) from public, anon, authenticated;
+-- Versie van de ingelezen missies, voor onderin het menu
+create or replace function public.missies_versie() returns text
+language sql stable security definer set search_path = public as $$
+  select waarde from geheim.config where sleutel = 'missies_versie'
+$$;
+revoke execute on function public.missies_versie() from public, anon;
+grant execute on function public.missies_versie() to authenticated;
+
 revoke execute on function public.ververs_missies() from public;
 grant execute on function public.ververs_missies() to anon, authenticated;
