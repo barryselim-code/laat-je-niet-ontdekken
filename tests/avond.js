@@ -21,6 +21,7 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce', permissions: rechten });
     await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
     await ctx.addInitScript(NEP);
+    await ctx.addInitScript(() => { window.klonk = []; window.addEventListener('geluid', (e) => window.klonk.push(e.detail)); });
     const p = await ctx.newPage();
     p.setDefaultTimeout(10000);
     p.on('pageerror', (e) => fouten.push(`${naam}: ${e.message}`));
@@ -61,6 +62,8 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   }
   const punten = async (p) => Number((await p.locator('.sk-punten .pv b').first().textContent()).replace('−', '-'));
   const wachtPunten = (p, n) => p.waitForFunction((w) => document.querySelector('.sk-punten .pv b')?.textContent.replace('−', '-') === String(w), n);
+
+  const klonken = async () => Object.fromEntries(await Promise.all(Object.entries(telefoons).map(async ([n, p]) => [n, (await p.evaluate(() => window.klonk)).filter((g) => ['celdeur', 'toeter'].includes(g)).pop() || false])));
 
   // Avond starten en aanschuiven
   const H = await telefoon('Host');
@@ -121,6 +124,11 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await tik(B, 'kies', '[data-val="ja"]'); await tik(B, 'reageer');
   await allen(async (p) => { await p.locator('.uitslag').waitFor(); });
   await foto(A, 'uitslag');
+  assert.match(await A.locator('.us-rijen').innerText(), /Jij riep Betrapt!\s*\+6/);
+  assert.match(await C.locator('.us-rijen').innerText(), /Jij zag het ook\s*\+2/);
+  assert.match(await B.locator('.us-rijen').innerText(), /Jij betrapt\s*−5/);
+  assert.deepEqual(await klonken(), { Host: 'celdeur', Anna: 'celdeur', Bert: 'celdeur', Cees: 'celdeur' });
+  await A.reload(); await A.locator('.uitslag').waitFor();   // blijft staan, ook na herladen
   await allen((p) => p.locator('.uitslag button').click());
   await wachtPunten(A, 14); await wachtPunten(C, 2); await wachtPunten(B, -5);
   await zie(B, 'Nieuwe opdracht over');
@@ -130,8 +138,19 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   assert.equal(await H.locator('[data-a="betrap"]').count(), 0, 'na de uitslag even geen betrapknoppen');
   await H.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
   await C.locator('.accused').waitFor();
+  await A.locator('.bs-ook').click(); await zie(A, 'Jij zag het ook');
+  // De host opent de app opnieuw terwijl Cees kiest en ziet de uitslag toch
+  await H.goto('about:blank');
   await tik(C, 'kies', '[data-val="nee"]'); await tik(C, 'reageer');
-  await allen(async (p) => { await p.locator('.uitslag').waitFor(); await p.locator('.uitslag button').click(); });
+  await A.locator('.uitslag').waitFor();
+  await H.goto(url);
+  await allen(async (p) => { await p.locator('.uitslag').waitFor(); });
+  assert.match(await H.locator('.us-rijen').innerText(), /Jij riep Betrapt!\s*−3/);
+  const toeter = await klonken(); delete toeter.Host;
+  assert.deepEqual(toeter, { Anna: 'toeter', Bert: 'toeter', Cees: 'toeter' });
+  await allen((p) => p.locator('.uitslag button').click());
+  await H.reload(); await H.locator('.sk-punten').waitFor(); await H.waitForTimeout(700);
+  assert.equal(await H.locator('.uitslag').count(), 0, 'weggetikt blijft weg');
   await wachtPunten(H, -3);
   stap('Betrapt! met Mooi niet!');
 
@@ -161,9 +180,9 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await allen((p) => p.locator('.eindstand').waitFor());
   await foto(H, 'eindstand');
   const stand = Object.fromEntries((await sql(`select naam, eindscore from spelers where sessie_id = (select id from sessies where code = '${code}')`)).split('\n').map((r) => r.split('|')));
-  // Host: +6 na rechtzetten, −3 niet af. Anna: 8 + 6 − 3. Bert: −5 (wachtte nog op een opdracht). Cees: +2, −3 Kan niet, −5 gelogen.
-  assert.deepEqual(stand, { Host: '3', Anna: '11', Bert: '-5', Cees: '-6' });
-  assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*11 punten/);
+  // Host: +6 na rechtzetten, −3 niet af. Anna: 8 + 6 + 2 na rechtzetten − 3. Bert: −5 (wachtte nog op een opdracht). Cees: +2, −3 Kan niet, −5 gelogen.
+  assert.deepEqual(stand, { Host: '3', Anna: '13', Bert: '-5', Cees: '-6' });
+  assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*13 punten/);
   stap('onthulling, rechtzetten en eindstand');
 
   // Berts telefoon ligt op slot en mist de lobby; hij moet daarna toch gewoon de uitleg krijgen
@@ -182,6 +201,31 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await zie(A, 'Zo speel je Betrapt!');
   if (PLAATJES) await A.screenshot({ path: path.join(PLAATJES, 'spelregels.png'), fullPage: true });
   stap('menu en spelregels');
+
+  // Testomgeving: één telefoon speelt iedereen; de uitslag staat er na het wisselen ook voor de anderen
+  const T = await telefoon('Tester');
+  await T.goto(url);
+  await T.evaluate(() => localStorage.setItem('ta.geluid', '"aan"')); await T.reload();
+  await tik(T, 'menu'); await tik(T, 'testomgeving');
+  await T.fill('#f-pin', await sql("select waarde from geheim.config where sleutel = 'test_pin'")); await T.keyboard.press('Enter');
+  await T.fill('#f-host', 'Tester');
+  await tik(T, 'test-begin', '[data-val="spel"]');
+  if (await T.locator('[data-a="test-uitleg"]').getAttribute('aria-pressed') === 'true') await tik(T, 'test-uitleg');
+  await tik(T, 'maak-test');
+  const als = async (n) => { await T.locator('[data-a="test-als"]', { hasText: n }).click(); await T.locator('.testbalk .aan', { hasText: n }).waitFor(); await T.waitForTimeout(500); };   // tijdens het wisselen neemt de app geen tikken aan
+  const slachtoffer = (await T.locator('[data-a="betrap"]').first().getAttribute('aria-label')).replace('Betrap ', '');
+  await tik(T, 'betrap');
+  await zie(T, 'Jij riep als eerste');
+  await als(slachtoffer);
+  await tik(T, 'kies', '[data-val="nee"]'); await tik(T, 'reageer');
+  await T.locator('.uitslag button').click();
+  await als('Tester');
+  await T.locator('.uitslag').waitFor();
+  assert.match(await T.locator('.us-rijen').innerText(), /Jij riep Betrapt!\s*−3/);
+  assert.equal((await T.evaluate(() => window.klonk)).filter((g) => g === 'toeter').length, 1, 'de toeter klinkt één keer per telefoon');
+  await foto(T, 'test-uitslag');
+  await T.locator('.uitslag button').click();
+  stap('uitslagbord in de testomgeving');
 
   const gezien = [...fouten];   // vóór het afsluiten: daarna worden lopende verzoeken afgebroken
   await browser.close(); server.close();

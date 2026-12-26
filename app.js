@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v30';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v31';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -886,16 +886,23 @@ function vBetrapScherm() {
 }
 
 function vUitslag() {
-  const u = S.uitslag;
-  if (!u) { vUitslag.laatste = null; return ''; }
-  const nieuw = vUitslag.laatste !== u.id; vUitslag.laatste = u.id;
-  const rijen = S.sessie?.punten_aan ? u.rijen : [];
-  return `<div class="uitslag ${nieuw ? 'anim' : ''}" data-a="uitslag-dicht"><div class="kaart" role="status">
-    <div class="us-stempel">${(() => { const a = avatarVan(S.spelers.find((x) => x.id === u.wieId), 88); return a ? `<div class="us-ini av">${a}</div>` : `<div class="us-ini">${esc((u.wie || '?')[0].toUpperCase())}</div>`; })()}<span class="stempel ${u.goed ? 'rood' : 'creme'}">${u.goed ? 'BETRAPT!' : 'MOOI NIET!'}</span></div>
-    <h2>${esc(u.titel)}</h2><span class="sub">${esc(u.sub)}</span>
+  const b = S.view === 'sessie' && S.uitslag && S.besch.find((x) => x.id === S.uitslag), me = ik();
+  if (!b || !me) { vUitslag.laatste = null; return ''; }
+  const nieuw = vUitslag.laatste !== b.id; vUitslag.laatste = b.id;
+  const goed = b.status === 'toegegeven', ikBen = b.beschuldigde_id === me.id, verd = speler(b.beschuldigde_id), hij = vnw(verd).hij;
+  const titel = `${ikBen ? 'Jij' : naam(b.beschuldigde_id)}: “${goed ? 'Je hebt me!' : 'Mooi niet!'}”`;
+  const sub = goed ? (ikBen ? 'Dat kost je 5 punten. Over een minuut krijg je een nieuwe opdracht.' : `Dat kost ${naam(b.beschuldigde_id)} 5 punten. Over een minuut krijgt ${hij} een nieuwe opdracht.`)
+    : b.door_host ? 'Gesloten door de host. Er wordt gewoon doorgespeeld.' : `Er wordt gewoon doorgespeeld. Had ${hij} het toch? Dan wordt het bij de onthulling rechtgezet.`;
+  const d = S.deel.filter((x) => x.beschuldiging_id === b.id).sort((x) => (x.rol === 'eerste' ? -1 : 1));
+  const rijen = !S.sessie.punten_aan ? [] : [...d.map((x) => ({ naam: x.speler_id === me.id ? 'Jij' : naam(x.speler_id), rol: x.rol === 'eerste' ? 'riep Betrapt!' : 'zag het ook', pt: x.punten })),
+    { naam: ikBen ? 'Jij' : naam(b.beschuldigde_id), rol: goed ? 'betrapt' : 'speelt door', pt: goed ? -5 : null }];
+  const av = avatarVan(verd, 88);
+  return `<div class="uitslag ${nieuw ? 'anim' : ''}"><div class="kaart" role="status">
+    <div class="us-stempel">${av ? `<div class="us-ini av">${av}</div>` : `<div class="us-ini">${esc((verd?.naam || '?')[0].toUpperCase())}</div>`}<span class="stempel ${goed ? 'rood' : 'creme'}">${goed ? 'BETRAPT!' : 'MOOI NIET!'}</span></div>
+    <h2>${esc(titel)}</h2><span class="sub">${esc(sub)}</span>
     <div class="us-rijen">${rijen.map((r, i) => `<div class="us-rij" style="animation-delay:${700 + i * 90}ms"><span>${esc(r.naam)} <i>${esc(r.rol)}</i></span><b class="${r.pt > 0 ? 'plus' : r.pt < 0 ? 'min' : ''}">${r.pt > 0 ? '+' + r.pt : r.pt < 0 ? '−' + Math.abs(r.pt) : r.pt === 0 ? '0' : '·'}</b></div>`).join('')}</div>
     <div style="flex-grow:1"></div>
-    <button class="btn klein" data-a="uitslag-dicht">Verder spelen</button><span class="noot">Blijft staan tot je tikt</span></div></div>`;
+    <button class="btn klein" data-a="uitslag-dicht">Verder spelen</button><span class="noot">Blijft staan tot je hier drukt</span></div></div>`;
 }
 
 // ----- onthulling -----
@@ -1321,31 +1328,29 @@ function meldingen(nieuw) {
   const me = ik(); if (!me) return;
   const key = 'gezien.' + S.sid;
   if (!S.gezien.size) (ls.get(key, []) || []).forEach((x) => S.gezien.add(x));
-  const oud = new Map(S.besch.map((b) => [b.id, b]));
   for (const b of nieuw) {
-    const was = oud.get(b.id);
     if (b.status === 'open') {
       // W25: zoemer bij iedereen (eigen keuze per telefoon); W26: de verdachte hoort het seintje
       if (!S.gezien.has(b.id) && b.beschuldigde_id !== me.id && !S.eersteLaad) { if (S.sheet?.type !== 'menu') S.sheet = null; tril(TRIL.melding); zoemer(); }
       if (b.beschuldigde_id === me.id && !S.gezien.has(b.id)) { tril(TRIL.betrapt); speel('seintje'); tik.gezoemd = Date.now(); }
       S.gezien.add(b.id);
-    } else if (was && was.status === 'open' && b.status !== 'vervallen' && !S.gezien.has(b.id + ':uit')) {
-      const d = S.deel.filter((x) => x.beschuldiging_id === b.id);
-      const wie = b.beschuldigde_id === me.id ? 'Jij' : naam(b.beschuldigde_id);
-      S.uitslag = {
-        id: b.id, goed: b.status === 'toegegeven', wie: naam(b.beschuldigde_id), wieId: b.beschuldigde_id,
-        titel: b.status === 'toegegeven' ? `${wie}: “Je hebt me!”` : `${wie}: “Mooi niet!”`,
-        sub: b.status === 'toegegeven' ? (b.beschuldigde_id === me.id ? 'Dat kost je 5 punten. Over een minuut krijg je een nieuwe opdracht.' : `Dat kost ${naam(b.beschuldigde_id)} 5 punten. Over een minuut krijgt ${vnw(speler(b.beschuldigde_id)).hij} een nieuwe opdracht.`) : b.door_host ? 'Gesloten door de host. Er wordt gewoon doorgespeeld.' : `Er wordt gewoon doorgespeeld. Had ${vnw(speler(b.beschuldigde_id)).hij} het toch? Dan wordt het bij de onthulling rechtgezet.`,
-        rijen: [...d.sort((x, y) => (x.rol === 'eerste' ? -1 : 1)).map((x) => ({ naam: x.speler_id === me.id ? 'Jij' : naam(x.speler_id), rol: x.rol === 'eerste' ? 'riep Betrap!' : 'zag het ook', pt: x.punten })),
-          { naam: b.beschuldigde_id === me.id ? 'Jij' : naam(b.beschuldigde_id), rol: b.status === 'toegegeven' ? 'betrapt' : 'speelt door', pt: b.status === 'toegegeven' ? -5 : null }],
-      };
-      if (!S.eersteLaad) speel(b.status === 'toegegeven' ? 'celdeur' : 'toeter');   // W28
-      // W6: de uitslag blijft staan tot je tikt
-      if (S.sheet && ['melding', 'open-besch'].includes(S.sheet.type) && S.sheet.id === b.id) S.sheet = null;
     }
-    if (b.status !== 'open') S.gezien.add(b.id + ':uit');
+  }
+  // W6: de laatste uitslag blijft staan tot deze speler op Verder spelen drukt, ook na herladen of wisselen van speler in de test
+  const laatste = nieuw.some((b) => b.status === 'open') || S.sessie.status !== 'spel' ? null
+    : nieuw.filter((b) => ['toegegeven', 'afgewezen'].includes(b.status) && b.aangemaakt >= me.aangemaakt).sort((a, b) => (a.afgerond_op < b.afgerond_op ? 1 : -1))[0];
+  S.uitslag = laatste && !S.gezien.has(`${laatste.id}:weg:${me.id}`) ? laatste.id : null;
+  if (S.uitslag && !S.gezien.has(`${laatste.id}:klonk`)) {
+    S.gezien.add(`${laatste.id}:klonk`);
+    if ((!S.eersteLaad || S.sessie.test) && nu() - new Date(laatste.afgerond_op) < 60000) speel(laatste.status === 'toegegeven' ? 'celdeur' : 'toeter');   // W28: op alle telefoons
+    if (S.sheet && ['melding', 'open-besch'].includes(S.sheet.type) && S.sheet.id === laatste.id) S.sheet = null;
   }
   ls.set(key, [...S.gezien].slice(-300));
+}
+function sluitUitslag() {
+  if (!S.uitslag) return;
+  S.gezien.add(`${S.uitslag}:weg:${ik()?.id}`); ls.set('gezien.' + S.sid, [...S.gezien].slice(-300));
+  S.uitslag = null;
 }
 
 function abonneer() {
@@ -1495,7 +1500,7 @@ const GELUID = {
     });
   },
 };
-function speel(naam) { const c = audio(); if (!c) return; try { GELUID[naam](c, c.currentTime + 0.05); } catch (e) { console.warn(e); } }
+function speel(naam) { const c = audio(); if (!c) return; window.dispatchEvent(new CustomEvent('geluid', { detail: naam })); try { GELUID[naam](c, c.currentTime + 0.05); } catch (e) { console.warn(e); } }
 // W25: vier zoemers van 2 s plus eigen opname; bij een betrapping op ieders telefoon
 const ZOEMERS = [['Sirene', (c) => GELUID.sirene(c, c.currentTime + 0.05)], ['Schoolbel', (c) => GELUID.bel(c, c.currentTime + 0.05)],
   ['Scheidsfluit', (c) => GELUID.fluit(c, c.currentTime + 0.05)], ['Alarmklok', (c) => GELUID.alarmklok(c, c.currentTime + 0.05)]];
@@ -1762,7 +1767,7 @@ const ACTIES = {
   }),
   'sheet-dicht': () => { S.sheet = null; S.fout = null; },
   scrim: (el, ev) => { if (ev.target === el && S.sheet?.type !== 'naambestaat') { S.sheet = null; S.fout = null; } },
-  'uitslag-dicht': () => { S.uitslag = null; },
+  'uitslag-dicht': sluitUitslag,
   toast: (el) => { S.toasts = S.toasts.filter((t) => t.id !== el.dataset.id); },
 };
 
@@ -1816,7 +1821,6 @@ document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-a]');
   if (!el || el.disabled) return;
   const fn = ACTIES[el.dataset.a]; if (!fn) return;
-  if (['scrim', 'uitslag-dicht'].includes(el.dataset.a) && el.classList.contains('uitslag') && ev.target !== el) return;
   if (el.dataset.a === 'scrim' && ev.target !== el) return;
   const r = fn(el, ev);
   if (!(r instanceof Promise)) render();
@@ -1913,7 +1917,7 @@ document.addEventListener('pointerdown', () => { TIK = true; setTimeout(histSync
 document.addEventListener('click', () => setTimeout(histSync, 0));
 function terugEenLaag() {
   if (S.sheet && S.sheet.type !== 'naambestaat') { S.sheet = null; return true; }
-  if (S.uitslag) { S.uitslag = null; return true; }
+  if (S.uitslag) { sluitUitslag(); return true; }
   if (S.view === 'speluitleg') { S.view = S.terug || 'home'; return true; }
   if (S.view === 'profiel') { ls.set('profiel.gezien', true); S.view = S.terug || 'home'; zetBeperkingen(S.sid); return true; }
   if (['nieuw', 'test', 'deelnemen', 'weg'].includes(S.view)) { S.view = 'home'; return true; }
