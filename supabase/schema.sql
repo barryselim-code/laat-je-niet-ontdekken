@@ -247,6 +247,14 @@ alter table public.afgeronde_opdrachten add column if not exists punten_orig int
 alter table public.afgeronde_opdrachten add column if not exists reden text;      -- Kan niet: ontbreekt / kan_niet / beperking
 alter table public.afgeronde_opdrachten add column if not exists oordeel text;    -- host bij de onthulling: terecht / onterecht
 alter table public.afgeronde_opdrachten add column if not exists beschuldiging_id uuid;
+-- 'gewisseld': via Andere opdracht overgeslagen, ook te zien bij de onthulling (26 dec)
+do $$ begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.afgeronde_opdrachten'::regclass and pg_get_constraintdef(oid) like '%gewisseld%') then
+    alter table public.afgeronde_opdrachten drop constraint if exists afgeronde_opdrachten_uitkomst_check;
+    alter table public.afgeronde_opdrachten add constraint afgeronde_opdrachten_uitkomst_check
+      check (uitkomst in ('geflikt', 'betrapt', 'gelogen', 'kan_niet', 'niet_af', 'gewisseld'));
+  end if;
+end $$;
 alter table public.spelers add column if not exists gereed boolean not null default false;   -- opstartscherm in de lobby doorlopen
 alter table public.spelers add column if not exists uitleg_klaar boolean not null default false;   -- W22: uitleg uit, wacht op de rest
 alter table public.sessies add column if not exists eetstijl text not null default 'gewoon';      -- W31: gewoon, gourmet, gangen, buffet
@@ -854,7 +862,7 @@ begin
   end if;
   select * into t from public.toewijzingen where speler_id = v.id;
   if not found then return json_build_object('heeft_missie', false); end if;
-  select * into l from public.afgeronde_opdrachten where speler_id = v.id order by voltooid_op desc limit 1;
+  select * into l from public.afgeronde_opdrachten where speler_id = v.id and uitkomst <> 'gewisseld' order by voltooid_op desc limit 1;
   return json_build_object(
     'heeft_missie', true,
     'status', v.opdracht_status,
@@ -881,7 +889,7 @@ end $$;
 -- Een opdracht die je door wisselen kreeg telt niet als nieuwe opdracht. Niet in de laatste 10 minuten en niet tijdens een betrapping tegen jou
 create or replace function public.gebruik_joker(p_sessie uuid)
 returns void language plpgsql security definer set search_path = public as $$
-declare v public.spelers; t public.toewijzingen; s public.sessies;
+declare v public.spelers; t public.toewijzingen; s public.sessies; v_kost int := 0;
 begin
   v := geheim.mij(p_sessie);
   s := geheim.sessie_lock(p_sessie);
@@ -895,10 +903,13 @@ begin
   elsif t.joker_extra then
     update public.toewijzingen set joker_extra = false where speler_id = v.id;
   else
-    update public.spelers set punten_joker = punten_joker - case when t.joker_gebruikt then 1 else 0 end,
-                              jokers_gebruikt = jokers_gebruikt + 1 where id = v.id;
-    update public.toewijzingen set joker_gebruikt = true where speler_id = v.id;
+    if t.joker_gebruikt then v_kost := -1; end if;
+    update public.spelers set jokers_gebruikt = jokers_gebruikt + 1 where id = v.id;
+    t.joker_gebruikt := true;
   end if;
+  -- De overgeslagen opdracht telt mee in het dossier; het strafpunt staat daar ook bij
+  perform geheim.archiveer(v.id, 'gewisseld', v_kost);
+  update public.toewijzingen set joker_gebruikt = t.joker_gebruikt where speler_id = v.id;
   perform geheim.wijs_toe(v.id);
 end $$;
 
@@ -1361,7 +1372,7 @@ begin
   if a.id is null then
     update public.spelers set punten_beschuldiging = punten_beschuldiging + case when p_raak then -5 else 5 end where id = b.beschuldigde_id;
   elsif p_raak then
-    update public.afgeronde_opdrachten set uitkomst = 'gelogen', punten = -5 where id = a.id;
+    update public.afgeronde_opdrachten set uitkomst = 'gelogen', punten = -5 + case when uitkomst_orig = 'gewisseld' then punten_orig else 0 end where id = a.id;
   elsif not exists (select 1 from public.beschuldigingen o where o.beschuldigde_id = b.beschuldigde_id and o.missie_id = b.missie_id and o.toch_raak) then
     update public.afgeronde_opdrachten
        set uitkomst = uitkomst_orig,

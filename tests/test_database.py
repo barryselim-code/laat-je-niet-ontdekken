@@ -353,7 +353,7 @@ class Opdrachten(Basis):
     def test_gratis_wissel_bij_elke_nieuwe_opdracht(self):
         t = Tafel()
         gratis = lambda n: t.missie(n)["joker_gratis"]
-        wissels = lambda n: int(t.veld(f"punten_joker from spelers where id = '{t.id[n]}'"))
+        wissels = lambda n: int(t.veld(f"coalesce(sum(punten), 0) from afgeronde_opdrachten where speler_id = '{t.id[n]}' and uitkomst = 'gewisseld'"))
         def twee_wissels(n, verwacht):
             self.assertTrue(gratis(n))
             t(n, "gebruik_joker")
@@ -372,6 +372,29 @@ class Opdrachten(Basis):
         self.assertEqual(t.missie("Anna")["status"], "actief")
         twee_wissels("Anna", -4)
         self.assertEqual(wissels("Bert"), 0)
+
+    def test_gewisselde_opdracht_in_de_onthulling(self):
+        t = Tafel()
+        tekst = t.missie("Anna")["tekst"]
+        t("Anna", "gebruik_joker")
+        self.assertIsNone(t.missie("Anna")["laatste"])
+        tekst2 = t.missie("Anna")["tekst"]
+        t("Anna", "gebruik_joker")
+        self.assertEqual(t.totaal("Anna"), -1)
+        t("Anna", "markeer_voltooid")
+        t("Host", "beeindig_spel")
+        anna = next(x for x in t("Host", "onthulling_data") if x["naam"] == "Anna")
+        self.assertEqual([(o["uitkomst"], o["punten"]) for o in anna["opdrachten"]], [("gewisseld", 0), ("gewisseld", -1), ("geflikt", 8), ("niet_af", -3)])
+        self.assertEqual([o["tekst"] for o in anna["opdrachten"]][:2], [tekst, tekst2])
+        self.assertEqual(anna["totaal"], 4)
+
+    def test_geflikt_is_meteen_veilig(self):
+        t = Tafel()
+        t("Anna", "markeer_voltooid")
+        t.betrap("Bert", "Anna", eerlijk=True)
+        t("Host", "beeindig_spel")
+        anna = next(x for x in t("Host", "onthulling_data") if x["naam"] == "Anna")
+        self.assertEqual([(o["uitkomst"], o["punten"]) for o in anna["opdrachten"]], [("geflikt", 8), ("betrapt", -5)])
 
     def test_laatste_tien_minuten(self):
         t = Tafel()

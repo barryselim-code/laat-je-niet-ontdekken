@@ -1346,3 +1346,5 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .stapel.rij { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
 .stapel.rij .sd { box-shadow: 0 6px 14px rgba(0,0,0,.3); }
 .testmodus .bs { top: 44px; }
+
+.acc-veilig { display: block; margin-bottom: 6px; color: var(--goud); font-weight: 700; }

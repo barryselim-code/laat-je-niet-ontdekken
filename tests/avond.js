@@ -127,6 +127,7 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   assert.match(await A.locator('.us-rijen').innerText(), /Jij riep Betrapt!\s*\+6/);
   assert.match(await C.locator('.us-rijen').innerText(), /Jij zag het ook\s*\+2/);
   assert.match(await B.locator('.us-rijen').innerText(), /Jij betrapt\s*−5/);
+  assert.equal(await H.locator('[data-a="betrap"]').count(), 0, 'na de uitslag even geen betrapknoppen');
   assert.deepEqual(await klonken(), { Host: 'celdeur', Anna: 'celdeur', Bert: 'celdeur', Cees: 'celdeur' });
   await A.reload(); await A.locator('.uitslag').waitFor();   // blijft staan, ook na herladen
   await allen((p) => p.locator('.uitslag button').click());
@@ -135,7 +136,6 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   stap('Betrapt! met Je hebt me!');
 
   // Mooi niet!, straks rechtgezet; pas na de rust van 5 seconden
-  assert.equal(await H.locator('[data-a="betrap"]').count(), 0, 'na de uitslag even geen betrapknoppen');
   await H.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
   await C.locator('.accused').waitFor();
   await A.locator('.bs-ook').click(); await zie(A, 'Jij zag het ook');
@@ -154,6 +154,15 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await wachtPunten(H, -3);
   stap('Betrapt! met Mooi niet!');
 
+  // Vlak na Geflikt! betrapt: het scherm zegt dat de vorige opdracht al veilig is
+  await tik(C, 'voltooid'); await tik(C, 'voltooid-ok'); await zie(C, 'Houd hier vast');
+  await A.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
+  await zie(C, 'Die is al Geflikt! en dus veilig');
+  await foto(C, 'net-geflikt');
+  await tik(C, 'kies', '[data-val="nee"]'); await tik(C, 'reageer');
+  await allen((p) => p.locator('.uitslag button').click());
+  stap('Betrapt! vlak na Geflikt!');
+
   // Laatste 10 minuten
   await sql(`update sessies set gestart_op = now() - interval '36 minutes' where code = '${code}'`);
   await allen((p) => p.locator('.sk-tijd.rood').waitFor());
@@ -164,25 +173,27 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   // Onthulling
   await tik(H, 'beeindig'); await tik(H, 'beeindig-ok');
   await zie(H, 'Het dossier van'); await zie(A, 'Kijk mee op het scherm van de host.');
-  let rechtgezet = false, kanNiet = false;
+  let rechtgezet = false, kanNiet = false, gewisseld = false;
+  const zichtbaar = (p, t) => p.getByText(t).first().isVisible();
   for (let i = 0; i < 40 && !(await H.locator('[data-a="scorebord"]').count()); i++) {
     const raak = H.locator('[data-a="toch-raak"][data-val="ja"]');
     if (await raak.count()) { await raak.first().click(); await zie(H, 'Rechtgezet'); rechtgezet = true; }
     const oordeel = H.locator('[data-a="kan-niet-oordeel"][data-val="onterecht"]');
     if (await oordeel.count() && !kanNiet) { await oordeel.first().click(); await H.waitForTimeout(500); kanNiet = true; await foto(H, 'onthulling'); }
+    if (!gewisseld && await zichtbaar(H, 'sloeg deze over')) { gewisseld = true; await H.waitForTimeout(1200); await foto(H, 'gewisseld'); }
     const oud = await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`);
     await H.locator('.feest-voet [data-a="onthul-volgende"]').click();
     for (let k = 0; k < 50 && oud === await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`); k++) await H.waitForTimeout(100);
     await H.waitForTimeout(400);
   }
-  assert(rechtgezet && kanNiet, 'Toch raak en Kan niet kwamen langs bij de onthulling');
+  assert(rechtgezet && kanNiet && gewisseld, 'Toch raak en Kan niet kwamen langs bij de onthulling');
   await tik(H, 'scorebord');
   await allen((p) => p.locator('.eindstand').waitFor());
   await foto(H, 'eindstand');
   const stand = Object.fromEntries((await sql(`select naam, eindscore from spelers where sessie_id = (select id from sessies where code = '${code}')`)).split('\n').map((r) => r.split('|')));
-  // Host: +6 na rechtzetten, −3 niet af. Anna: 8 + 6 + 2 na rechtzetten − 3. Bert: −5 (wachtte nog op een opdracht). Cees: +2, −3 Kan niet, −5 gelogen.
-  assert.deepEqual(stand, { Host: '3', Anna: '13', Bert: '-5', Cees: '-6' });
-  assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*13 punten/);
+  // Host: +6 na rechtzetten, −3 niet af. Anna: 8 + 6 + 2 + 6 na rechtzetten − 3. Bert: −5 (wachtte nog op een opdracht). Cees: +2, −3 Kan niet, 2× −5 gelogen.
+  assert.deepEqual(stand, { Host: '3', Anna: '19', Bert: '-5', Cees: '-11' });
+  assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*19 punten/);
   stap('onthulling, rechtzetten en eindstand');
 
   // Berts telefoon ligt op slot en mist de lobby; hij moet daarna toch gewoon de uitleg krijgen
