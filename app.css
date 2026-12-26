@@ -1180,3 +1180,145 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .pf-donker .iconbtn { color: var(--text); }
 .opn-tijd { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; }
 .mn-versie { display: block; text-align: center; font-size: 12px; color: var(--faint); margin-top: 2px; }
+
+/* ---------- ronde 3: groot betrapscherm (D17) ---------- */
+.bs { position: fixed; inset: 0; z-index: 32; overflow-y: auto; background-color: #1C0B0C; background-image: radial-gradient(circle at 50% 22%, rgba(216,71,58,.28), transparent 62%); color: #FBF3E4; }
+.bs.anim { animation: fade .2s; }
+.bs-in { max-width: 480px; min-height: 100%; margin: 0 auto; box-sizing: border-box; display: flex; flex-direction: column; padding: calc(22px + env(safe-area-inset-top)) 22px calc(28px + env(safe-area-inset-bottom)); }
+.bs-top { display: flex; align-items: center; justify-content: space-between; font-size: 13px; color: #D9A9A2; }
+.bs-top span { display: flex; align-items: center; gap: 8px; }
+.bs-top svg { width: 15px; height: 15px; }
+.bs-midden { display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 30px; text-align: center; }
+.bs-stempel { padding: 10px 22px 6px; border: 6px solid #D8473A; border-radius: 14px; font-family: var(--stempel); font-size: 54px; letter-spacing: 3px; line-height: 1; color: #E5584B; transform: rotate(-8deg); }
+.bs.anim .bs-stempel { animation: bsInklap 560ms cubic-bezier(.2,.9,.3,1.2) both; }
+.bs-wie { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 14px; }
+.bs.anim .bs-wie { animation: bsSchud 650ms ease-out 560ms both; }
+.bs-wie > div { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 15px; }
+.bs-ini { width: 64px; height: 64px; border-radius: 50%; background: #3A1F1D; border: 3px solid; display: flex; align-items: center; justify-content: center; overflow: hidden; font-family: var(--serif); font-size: 26px; font-weight: 800; color: #F2A196; }
+.bs-ini svg { width: 100%; height: 100%; }
+.bs-midden h1 { margin: 4px 0 0; font-family: var(--serif); font-size: 30px; font-weight: 800; line-height: 1.1; }
+.bs-midden p { margin: 0; max-width: 310px; font-size: 15px; line-height: 1.5; color: #E7CFCB; }
+.bs-zagen { display: flex; flex-direction: column; gap: 8px; margin-top: 24px; }
+.bs-k { font-size: 12px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; color: #D9A9A2; }
+.bs-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.bs-chip { height: 36px; display: flex; align-items: center; padding: 0 14px; border-radius: 18px; background: #E9C774; color: #3A0C0F; font-size: 14px; font-weight: 700; }
+.bs-chip.erin { animation: bsErbij 300ms ease-out both; }
+.bs-chip.ik { background: #FBF3E4; }
+.bs-leeg { font-size: 14px; color: #B88E88; }
+.bs-voet { display: flex; flex-direction: column; gap: 12px; margin-top: 20px; }
+.bs-ook { height: 66px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 0; border-radius: 18px; background: #D4B26A; color: #1A1508; box-shadow: 0 5px 0 #8C7340; font: inherit; }
+.bs-ook b { font-family: var(--serif); font-size: 22px; font-weight: 800; }
+.bs-ook small { font-size: 12px; font-weight: 600; }
+.bs-ook:active { transform: translateY(4px); box-shadow: none; }
+.bs-label { min-height: 56px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; text-align: center; border-radius: 18px; border: 2px solid #8C7340; color: #E9C774; font-size: 16px; font-weight: 700; }
+.bs-label svg { width: 18px; height: 18px; flex: none; }
+.bs-wacht { height: 48px; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 14px; background: rgba(0,0,0,.3); font-size: 15px; color: #E7CFCB; }
+.bs-stip { display: flex; gap: 5px; }
+.bs-stip i { width: 7px; height: 7px; border-radius: 4px; background: #F2A196; animation: bsStip 1.2s ease-in-out infinite; }
+.bs-stip i:nth-child(2) { animation-delay: .2s; } .bs-stip i:nth-child(3) { animation-delay: .4s; }
+.bs-noot { text-align: center; font-size: 12px; line-height: 1.4; color: #B88E88; }
+@keyframes bsInklap { 0% { transform: scale(2.4) rotate(-22deg); opacity: 0; } 60% { transform: scale(.92) rotate(-8deg); opacity: 1; } 100% { transform: scale(1) rotate(-8deg); opacity: 1; } }
+@keyframes bsSchud { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@keyframes bsStip { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes bsErbij { from { transform: translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
+.bk-knop.dicht { background: #22262B; color: #6C727A; box-shadow: none; display: flex; align-items: center; justify-content: center; }
+@media (prefers-reduced-motion: reduce) { .bs *, .bs { animation: none !important; } }
+
+/* ---------- ronde 3: eetstijl (D21), wachten na de uitleg (W22), meldingen-tips (W27) ---------- */
+.eet-blok { margin-top: 10px; padding: 14px; border-radius: 18px; background: #F4E8D4; border: 1px solid #E3D3BE; display: flex; flex-direction: column; gap: 10px; }
+.eet-kop { display: flex; justify-content: space-between; align-items: baseline; }
+.eet-kop b { font-size: 15px; color: var(--ink); }
+.eet-kop span { font-size: 12px; color: var(--ink2); }
+.eet-tegels { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.eet-tegel { position: relative; min-height: 96px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; border-radius: 14px; background: #fff; border: 1.5px solid #E3D3BE; color: var(--ink); font: inherit; text-align: left; }
+.eet-tegel b { font-size: 14px; }
+.eet-tegel small { font-size: 12px; line-height: 1.3; color: var(--ink2); }
+.eet-ico { width: 24px; height: 24px; color: var(--den); }
+.eet-ico svg { width: 100%; height: 100%; }
+.eet-tegel[aria-checked="true"] { background: #1F5C45; border-color: #1F5C45; color: #fff; }
+.eet-tegel[aria-checked="true"] small, .eet-tegel[aria-checked="true"] .eet-ico { color: #fff; }
+.eet-vink { position: absolute; right: 10px; top: 10px; width: 18px; height: 18px; color: #fff; }
+.eet-vink svg { width: 100%; height: 100%; }
+.eet-noot { font-size: 12px; line-height: 1.4; color: var(--ink2); }
+.uitleg-gereed-noot { display: block; margin-top: 8px; text-align: center; font-size: 13px; color: var(--ink2); }
+.stempel-wacht { margin: 18px 0 6px; padding: 8px 18px 4px; border: 4px solid var(--den); border-radius: 10px; font-family: var(--stempel); font-size: 30px; letter-spacing: 3px; color: var(--den); transform: rotate(-6deg); }
+.uw-teller { font-size: 14px; font-weight: 700; color: var(--ink2); }
+.uw-lijst { width: 100%; display: flex; flex-direction: column; gap: 8px; text-align: left; }
+.uw-rij { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 14px; background: #fff; border: 1px solid #E8D9C2; }
+.uw-rij b { flex-grow: 1; font-size: 15px; color: var(--ink); }
+.uw-av { width: 34px; height: 34px; border-radius: 50%; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #F1E6D6; font-weight: 800; color: var(--ink2); }
+.uw-av svg { width: 100%; height: 100%; }
+.oz-tip { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; background: #F4E8D4; border: 1px solid #E3D3BE; font-size: 13px; line-height: 1.45; color: #4A3A30; }
+.oz-tip b { font-size: 14px; color: var(--ink); }
+
+/* ---------- ronde 3: het vel schuift omhoog uit het dossier (D16) ---------- */
+/* De layout beweegt niet: dossier en strook blijven staan, het vel komt er als laag bovenop. */
+.dossier2 { position: relative; z-index: 6; }
+.ds2-map { overflow: visible; }
+.dossier2.toon .ds2-map { height: 204px; min-height: 0; }
+.dossier2.ds-vast .ds2-map { height: auto; }
+.dossier2.toon .ds2-dicht { display: flex; }
+.ds2-strook, .check-missie { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.ds2-strook { border-radius: 0 0 18px 18px; }
+.ds2-open { display: none; position: absolute; left: -6px; right: -6px; bottom: 52px; z-index: 20; flex-direction: column; gap: 10px; padding: 16px 18px 12px;
+  background: #F3EBDC; color: #2A1A14; border-radius: 10px 10px 0 0; box-shadow: 0 -12px 28px rgba(0,0,0,.45); overflow-y: auto; transform-origin: 50% 100%; }
+.dossier2.toon .ds2-open { display: flex; animation: velOmhoog 220ms cubic-bezier(.2,.9,.3,1) both; }
+@keyframes velOmhoog { from { transform: translateY(24px) scaleY(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+.ds2-open .ds-lbl { font-size: 11px; color: #8A7B62; letter-spacing: 1.5px; }
+.ds2-open .ds2-tekst { font-family: var(--typ); font-size: 19px; line-height: 1.32; color: #2A1A14; }
+.ds2-open.klein .ds2-tekst { font-size: 15px; }
+.ds2-open .ds2-uitleg { color: #4A3A30; font-size: 14px; }
+.ds2-open .ds-grid > div { background: #EADFCB; }
+.ds2-open .ds-doel { background: #F7E4B5; border: 1px solid #D9B45E; }
+.ds2-open .ds-doel b, .ds2-open .ds-grid b { color: #2A1A14; }
+.ds2-open mark.ds-nadruk { color: #8E1C23; border-bottom-color: rgba(142,28,35,.5); }
+.ds2-open .vel-voet { margin-top: 2px; }
+@media (prefers-reduced-motion: reduce) { .dossier2.toon .ds2-open { animation: none; } }
+
+/* ---------- ronde 3: onthulling als stapel (D19) ---------- */
+.stapel { position: relative; width: 100%; max-width: 440px; height: 300px; margin: 8px auto 0; }
+.sd { position: absolute; left: 0; right: 0; top: 14px; height: 272px; box-sizing: border-box; display: flex; flex-direction: column; gap: 10px; padding: 18px 20px 16px;
+  border-radius: 14px; background: #F3EBDC; color: #2A1A14; box-shadow: 0 14px 30px rgba(0,0,0,.35); overflow: hidden; text-align: left;
+  will-change: transform, opacity; transition: transform 560ms cubic-bezier(.2,.8,.2,1), opacity 420ms ease; }
+.sd-kop { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; letter-spacing: 1px; color: #8A7B62; }
+.sd-tekst { flex: 1; min-height: 0; overflow: hidden; margin: 0; font-size: 19px; line-height: 1.32; }
+.sd-wie { font-size: 14px; line-height: 1.4; color: #4A3A30; }
+.sd-voet { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed #CDBFA5; padding-top: 8px; font-size: 13px; color: #8A7B62; }
+.sd-voet b { font-family: var(--serif); font-size: 28px; font-weight: 800; }
+.sd-stempel { position: absolute; right: 14px; top: 52px; padding: 6px 12px 3px; border: 4px solid var(--sk); border-radius: 8px; font-family: var(--stempel); font-size: 24px; letter-spacing: 2px; color: var(--sk);
+  background: rgba(243,235,220,.6); opacity: 0; transform: scale(2.4) rotate(-22deg); transition: transform 380ms cubic-bezier(.2,.9,.3,1.2), opacity 200ms; pointer-events: none; }
+.sd.st-aan .sd-stempel { opacity: .9; transform: scale(1) rotate(-11deg); transition-delay: 480ms; }
+.stapel-teller { margin-top: 6px; text-align: center; font-size: 13px; color: #F0D9C9; }
+.stapel-teller b { color: var(--feestgoud); }
+.stapel.rij { height: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; max-width: 640px; }
+.stapel.rij .sd { position: relative; top: 0; height: 190px; padding: 12px; gap: 6px; transform: none !important; opacity: 1 !important; }
+.stapel.rij .sd-tekst { font-size: 13px; }
+.stapel.rij .sd-wie { display: none; }
+.stapel.rij .sd-voet b { font-size: 20px; }
+.stapel.rij .sd-stempel { font-size: 15px; top: auto; bottom: 44px; right: 8px; }
+@media (prefers-reduced-motion: reduce) { .sd, .sd-stempel { transition: none !important; } }
+
+.links .ont-naam { font-size: clamp(26px, 4.2vw, 46px); letter-spacing: -1px; }
+@media (min-width: 700px) and (orientation: landscape) { .onthul-grid.met-zij { grid-template-columns: 1.3fr 1fr; gap: 32px; align-items: start; text-align: left; } }
+
+/* ---------- ronde 3: eindstand in kolommen (D20) ---------- */
+.et { width: 100%; display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.et-groepen, .et-kop, .et-getallen { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); text-align: center; }
+.et-groepen span { font-size: 10px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; color: var(--feestgoud); border-bottom: 1px solid rgba(233,199,116,.6); padding-bottom: 3px; margin: 0 4px; }
+.et-groepen .g3 { grid-column: span 3; } .et-groepen .g2 { grid-column: span 2; }
+.et-groepen span:last-child { border: 0; }
+.et-kop span { font-size: 11px; line-height: 1.2; color: #F0D9C9; }
+.et-speler { padding: 8px 6px; border-radius: 12px; background: rgba(0,0,0,.18); }
+.et-speler.winnaar { background: rgba(233,199,116,.22); }
+.et-naam > span { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.et-naam .pos { min-width: 14px; color: var(--feestgoud); font-weight: 800; }
+.et-naam .rang-av { width: 24px; height: 24px; }
+.et-getallen span { font-size: 17px; font-weight: 700; padding-top: 4px; }
+.et-getallen .pt { font-size: 19px; font-weight: 800; color: var(--feestgoud); }
+.et-getallen .pt svg { width: 18px; height: 18px; }
+.onthul-grid { grid-template-columns: minmax(0, 1fr); }
+.onthul-grid .links, .ont-zij { min-width: 0; }
+.sd-stempel { top: auto; bottom: 62px; }
+.stapel.rij { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.stapel.rij .sd { box-shadow: 0 6px 14px rgba(0,0,0,.3); }
+.testmodus .bs { top: 44px; }

@@ -245,6 +245,9 @@ alter table public.afgeronde_opdrachten add column if not exists reden text;    
 alter table public.afgeronde_opdrachten add column if not exists oordeel text;    -- host bij de onthulling: terecht / onterecht
 alter table public.afgeronde_opdrachten add column if not exists beschuldiging_id uuid;
 alter table public.spelers add column if not exists gereed boolean not null default false;   -- opstartscherm in de lobby doorlopen
+alter table public.spelers add column if not exists uitleg_klaar boolean not null default false;   -- W22: uitleg uit, wacht op de rest
+alter table public.sessies add column if not exists eetstijl text not null default 'gewoon';      -- W31: gewoon, gourmet, gangen, buffet
+alter table geheim.missies add column if not exists eetstijl text[] not null default '{}';        -- W31: leeg = bij elke eetstijl
 alter table public.sessies add column if not exists onthul_opdracht int not null default 0;
 alter table public.sessies add column if not exists onthul_versie int not null default 0;
 alter table geheim.missies add column if not exists beperking text[] not null default '{}';
@@ -547,6 +550,7 @@ begin
        and (mi.leeftijd <> '18+' or not v_kids)
        and (mi.leeftijd <> 'kids' or v_kids)
        and mi.vereist <@ s.context
+       and (cardinality(mi.eetstijl) = 0 or not ('eten' = any(s.context)) or s.eetstijl = any(mi.eetstijl))   -- W31
        and geheim.past(v_bep, mi.vereist, mi.beperking)          -- W15: beperkingen nooit versoepelen
        and (not mi.doelwit or exists (select 1 from public.spelers x
              where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and geheim.past(geheim.bep(x.id), mi.vereist, mi.beperking)))
@@ -777,11 +781,55 @@ begin
     raise exception 'niet_iedereen_gereed';
   end if;
   -- ronde 2: joker-tellers per ronde op nul (ook na Nog een ronde)
-  update public.spelers set punten_joker = 0, jokers_gebruikt = 0, opdracht_status = 'actief' where sessie_id = s.id;
+  update public.spelers set punten_joker = 0, jokers_gebruikt = 0, opdracht_status = 'actief',
+         uitleg_klaar = (s.test and user_id is distinct from s.test_eigenaar)   -- nepspelers in de testomgeving zijn meteen klaar
+   where sessie_id = s.id;
+  -- W22: status spel zonder starttijd = iedereen leest de uitleg; opdrachten en klok pas als iedereen Gereed is
+  update public.sessies set status = 'spel', gestart_op = null where id = s.id;
+  perform geheim.probeer_start(s.id);
+end $$;
+
+-- W22: zodra iedereen de uitleg uit heeft: opdrachten uitdelen en de 45 minuten laten lopen, voor iedereen tegelijk
+create or replace function geheim.probeer_start(p_sessie uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare s public.sessies; r record;
+begin
+  select * into s from public.sessies where id = p_sessie for update;
+  if not found or s.status <> 'spel' or s.gestart_op is not null then return; end if;
+  if exists (select 1 from public.spelers where sessie_id = s.id and not verwijderd and not uitleg_klaar) then return; end if;
   for r in select id from public.spelers where sessie_id = s.id and not verwijderd order by random() loop
     perform geheim.wijs_toe(r.id);
   end loop;
-  update public.sessies set status = 'spel', gestart_op = now() where id = s.id;
+  update public.sessies set gestart_op = now() where id = s.id;
+end $$;
+
+create or replace function public.uitleg_gereed(p_sessie uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare v public.spelers;
+begin
+  v := geheim.mij(p_sessie);
+  perform geheim.sessie_lock(p_sessie);
+  update public.spelers set uitleg_klaar = true where id = v.id;
+  perform geheim.probeer_start(p_sessie);
+end $$;
+
+-- Host: niet langer wachten (iemand is weg of reageert niet)
+create or replace function public.host_start_nu(p_sessie uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform geheim.eis_host(p_sessie);
+  perform geheim.sessie_lock(p_sessie);
+  update public.spelers set uitleg_klaar = true where sessie_id = p_sessie;
+  perform geheim.probeer_start(p_sessie);
+end $$;
+
+-- W31: eetstijl van de avond (host, in de lobby)
+create or replace function public.zet_eetstijl(p_sessie uuid, p_eetstijl text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  perform geheim.eis_host(p_sessie);
+  if p_eetstijl not in ('gewoon', 'gourmet', 'gangen', 'buffet') then raise exception 'onbekende_eetstijl'; end if;
+  update public.sessies set eetstijl = p_eetstijl where id = p_sessie and status = 'lobby';
 end $$;
 
 create or replace function public.mijn_missie(p_sessie uuid)
@@ -897,9 +945,12 @@ begin
   select * into d from public.spelers where id = p_beschuldigde and sessie_id = p_sessie and not verwijderd;
   if not found then raise exception 'onbekende_speler'; end if;
   if d.id = v.id then raise exception 'jezelf'; end if;
+  if s.gestart_op is null then raise exception 'spel_loopt_niet'; end if;
   if d.opdracht_status <> 'actief' then raise exception 'geen_opdracht'; end if;
 
-  select * into b from public.beschuldigingen where beschuldigde_id = d.id and status = 'open';
+  -- W23: één betrapping tegelijk. Op dezelfde persoon drukken = Ik zag het ook!
+  select * into b from public.beschuldigingen where sessie_id = p_sessie and status = 'open' limit 1;
+  if found and b.beschuldigde_id <> d.id then raise exception 'betrapping_loopt'; end if;
   if found then
     if not exists (select 1 from public.deelnames where beschuldiging_id = b.id and speler_id = v.id) then
       insert into public.deelnames (beschuldiging_id, speler_id, sessie_id, rol)
@@ -909,13 +960,16 @@ begin
     return json_build_object('beschuldiging_id', b.id, 'rol', 'meedoener');
   end if;
 
+  -- W23: pas een nieuwe betrapping als de uitslag van de vorige even in beeld is geweest
+  if exists (select 1 from public.beschuldigingen where sessie_id = p_sessie and status in ('toegegeven', 'afgewezen')
+              and afgerond_op > now() - interval '5 seconds') then raise exception 'even_wachten'; end if;
   insert into public.beschuldigingen (sessie_id, beschuldigde_id, eerste_beschuldiger_id, missie_id)
   values (p_sessie, d.id, v.id, (select t.missie_id from public.toewijzingen t where t.speler_id = d.id)) returning * into b;
   insert into public.deelnames (beschuldiging_id, speler_id, sessie_id, rol)
   values (b.id, v.id, p_sessie, 'eerste');
   -- W4: pushmelding naar de betrapte en naar de rest van de tafel
   perform geheim.push(p_sessie, array[d.id], jsonb_build_object(
-    'titel', 'Betrapt?!', 'tekst', v.naam || ' denkt je te hebben. Kies: Je hebt me! of Mooi niet!',
+    'titel', 'Je bent betrapt!', 'tekst', v.naam || ' betrapt je. Tik om te reageren.',
     'tag', 'betrapt-' || b.id, 'soort', 'betrapt'));
   perform geheim.push(p_sessie,
     array(select x.id from public.spelers x where x.sessie_id = p_sessie and not x.verwijderd and x.id not in (v.id, d.id)),
@@ -1171,6 +1225,9 @@ begin
       update public.sessies set onthul_stap = 'missie', onthul_opdracht = 0 where id = p_sessie;
     elsif s.onthul_opdracht < k - 1 then
       update public.sessies set onthul_opdracht = onthul_opdracht + 1 where id = p_sessie;
+    elsif k > 1 and s.onthul_opdracht = k - 1 then
+      -- D19: na het laatste dossier eerst alles op een rij
+      update public.sessies set onthul_opdracht = k where id = p_sessie;
     elsif s.onthul_index < n - 1 then
       update public.sessies set onthul_stap = 'naam', onthul_index = onthul_index + 1, onthul_opdracht = 0 where id = p_sessie;
     end if;
@@ -1457,13 +1514,17 @@ begin
               and (bb.herinnerd_op is null or bb.herinnerd_op < now() - interval '14 seconds') loop
     update public.beschuldigingen set herinnerd_op = now() where id = b.id;
     perform geheim.push(b.sessie_id, array[b.beschuldigde_id], jsonb_build_object(
-      'titel', 'Je bent nog betrapt?!', 'tekst', coalesce(b.door, 'Iemand') || ' wacht op je antwoord: Je hebt me! of Mooi niet!',
+      'titel', 'Je bent betrapt!', 'tekst', 'Iedereen wacht op je. Tik om te reageren.',
       'tag', 'betrapt-' || b.id, 'soort', 'herinnering'));
   end loop;
   -- W17: nieuwe opdracht na de minuut wachten
   for b in select x.id from public.spelers x join public.toewijzingen t on t.speler_id = x.id join public.sessies ss on ss.id = x.sessie_id
             where x.opdracht_status = 'wacht' and t.wacht_tot <= now() and ss.status = 'spel' loop
     perform geheim.wacht_klaar(b.id);
+  end loop;
+  -- W22: uitlegfase afronden als de laatste speler vertrokken is
+  for b in select id from public.sessies where status = 'spel' and gestart_op is null loop
+    perform geheim.probeer_start(b.id);
   end loop;
   -- W8: na 45 minuten is het spel uit, ook als niemand de app open heeft
   for b in select id from public.sessies where status = 'spel' and gestart_op < now() - interval '45 minutes' loop
@@ -1515,7 +1576,7 @@ create or replace function public.beheer_import(p_token text, p_missies jsonb, p
                                                 p_vervangen boolean default false)
 returns json language plpgsql security definer set search_path = public as $$
 declare e jsonb; i int := 0; v_ok int := 0; v_fouten jsonb := '[]'; v_id text; v_tekst text;
-        v_moeil int; v_vereist text[]; v_doelwit boolean; v_leeftijd text; v_m text; v_bep text[];
+        v_moeil int; v_vereist text[]; v_doelwit boolean; v_leeftijd text; v_m text; v_bep text[]; v_eet text[];
 begin
   perform geheim.eis_token(p_token);
   if jsonb_typeof(p_missies) <> 'array' then raise exception 'geen_lijst'; end if;
@@ -1555,11 +1616,15 @@ begin
                  when 'array' then array(select lower(trim(x)) from jsonb_array_elements_text(e->'beperking') x where trim(x) <> '')
                  when 'string' then array(select lower(trim(x)) from regexp_split_to_table(e->>'beperking', '[,;/ ]+') x where trim(x) <> '')
                  else '{}' end;
+      v_eet := case jsonb_typeof(e->'eetstijl')
+                 when 'array' then array(select lower(trim(x)) from jsonb_array_elements_text(e->'eetstijl') x where trim(x) <> '')
+                 when 'string' then array(select lower(trim(x)) from regexp_split_to_table(e->>'eetstijl', '[,;/ ]+') x where trim(x) <> '')
+                 else '{}' end;
       v_leeftijd := lower(coalesce(nullif(trim(e->>'leeftijd'), ''), 'iedereen'));
       v_leeftijd := case when v_leeftijd like '%18%' then '18+' when v_leeftijd like 'kid%' or v_leeftijd like 'kind%' then 'kids' else 'iedereen' end;
 
       insert into geheim.missies (id, tekst_enc, uitleg_enc, categorie, soort, familie, moeilijkheid, thema,
-                                  doelwit, heeft_woord, vereist, leeftijd, getal_min, getal_max, beperking)
+                                  doelwit, heeft_woord, vereist, leeftijd, getal_min, getal_max, beperking, eetstijl)
       values (v_id, geheim.versleutel(v_tekst), geheim.versleutel(nullif(trim(e->>'uitleg'), '')),
               lower(coalesce(nullif(trim(e->>'categorie'), ''), 'overig')),
               case when lower(trim(e->>'soort')) in ('praten', 'sturen', 'doen') then lower(trim(e->>'soort'))
@@ -1570,12 +1635,12 @@ begin
               v_doelwit,
               position('{woord}' in v_tekst) > 0,
               v_vereist, v_leeftijd,
-              coalesce((e->>'getal_min')::int, 2), coalesce((e->>'getal_max')::int, 5), v_bep)
+              coalesce((e->>'getal_min')::int, 2), coalesce((e->>'getal_max')::int, 5), v_bep, v_eet)
       on conflict (id) do update set
         tekst_enc = excluded.tekst_enc, uitleg_enc = excluded.uitleg_enc, categorie = excluded.categorie, soort = excluded.soort,
         familie = excluded.familie, moeilijkheid = excluded.moeilijkheid, thema = excluded.thema,
         doelwit = excluded.doelwit, heeft_woord = excluded.heeft_woord, vereist = excluded.vereist,
-        leeftijd = excluded.leeftijd, getal_min = excluded.getal_min, getal_max = excluded.getal_max, beperking = excluded.beperking,
+        leeftijd = excluded.leeftijd, getal_min = excluded.getal_min, getal_max = excluded.getal_max, beperking = excluded.beperking, eetstijl = excluded.eetstijl,
         geimporteerd = now();
       v_ok := v_ok + 1;
     exception when others then
@@ -1609,7 +1674,7 @@ begin
   foreach f in array array[
     'maak_sessie(text,text,text,text,text[],boolean,text[])', 'join_sessie(text,text,text)',
     'overname_check(uuid)', 'host_overname(uuid,boolean)', 'start_spel(uuid)', 'mijn_missie(uuid)',
-    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'kan_niet(uuid,text)', 'host_kan_niet(uuid,boolean)', 'zet_beperkingen(uuid,text[])', 'onthul_naar(uuid,integer)', 'zet_gereed(uuid,boolean)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
+    'gebruik_joker(uuid)', 'markeer_voltooid(uuid,uuid[],boolean)', 'nieuwe_opdracht(uuid)', 'nieuwe_ronde(uuid)', 'host_toch_raak(uuid,boolean)', 'push_aanmelden(uuid,text,text,text)', 'zet_profiel(uuid,text,integer)', 'kan_niet(uuid,text)', 'host_kan_niet(uuid,boolean)', 'zet_beperkingen(uuid,text[])', 'onthul_naar(uuid,integer)', 'zet_gereed(uuid,boolean)', 'uitleg_gereed(uuid)', 'host_start_nu(uuid)', 'zet_eetstijl(uuid,text)', 'test_pin(text)', 'maak_testsessie(text,text,integer,text,text,text[],boolean,text[])', 'beschuldig(uuid,uuid)', 'meedoen(uuid)',
     'reageer(uuid,boolean)', 'host_sluit_beschuldiging(uuid)', 'host_verwijder(uuid)', 'host_extra_joker(uuid)',
     'host_melding_weg(uuid)', 'ping(uuid)', 'beeindig_spel(uuid)', 'onthul_stap(uuid,boolean)',
     'onthulling_data(uuid)', 'naar_scorebord(uuid)', 'is_lid(uuid)',

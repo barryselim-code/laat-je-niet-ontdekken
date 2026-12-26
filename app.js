@@ -9,10 +9,10 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v24';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v25';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
-  form: { naam: '', hostNaam: '', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
+  form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
   sid: null, sessie: null, spelers: [], besch: [], deel: [], overnames: [], bevestig: null,
   missie: null, onthulling: null, tab: 'missie', offset: 0,
   sheet: null, toasts: [], uitslag: null, gezien: new Set(), eersteLaad: true,
@@ -139,6 +139,8 @@ const FOUTEN = {
   pin_fout: 'Die pincode klopt niet.',
   geslacht_leeg: 'Kies of je een man of een vrouw bent.',
   niet_iedereen_gereed: 'Nog niet iedereen is gereed.',
+  betrapping_loopt: 'Er loopt al een betrapping. Wacht op de uitslag.',
+  even_wachten: 'Even wachten: de uitslag van de vorige betrapping is net binnen.',
   pool_op: 'De opdrachten zijn op. Vraag de host om nieuwe opdrachten.',
   spel_loopt_niet: 'Het spel loopt nu niet.',
   geen_speler: 'Je zit niet (meer) aan deze tafel.',
@@ -168,6 +170,7 @@ async function rpc(fn, args = {}) {
 // ---------- iconen ----------
 const svg = (d, w = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
+  pauze: svg('<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>'),
   mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>'),
   vraag: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.4"/><path d="M12 17h.01"/>'),
   terug: svg('<path d="M15 5l-7 7 7 7"/>'),
@@ -227,10 +230,11 @@ function render() {
   document.body.className = /class="screen licht/.test(html.slice(0, 80)) ? 'licht-bg' : /class="feest/.test(html.slice(0, 80)) ? 'feest-bg' : '';
   const test = S.view === 'sessie' && testEigenaar();
   document.body.classList.toggle('testmodus', test);
-  $app.innerHTML = (test ? vTestbalk() : '') + html + vOverlay() + vUitslag() + vSheet() + vToasts();
+  $app.innerHTML = (test ? vTestbalk() : '') + html + vOverlay() + vBetrapScherm() + vUitslag() + vSheet() + vToasts();
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(...sel); } catch {} } }
   if (S.view === 'sessie' && S.sessie?.status === 'lobby') tekenQR();
   if (typeof histSync === 'function') histSync();
+  animeerStapel();
   tik();
 }
 
@@ -276,6 +280,13 @@ function profielKiezer() {
     <div class="seg" role="radiogroup" aria-label="Man of vrouw">${[['m', 'Man'], ['v', 'Vrouw']].map(([k, t]) => `<button role="radio" aria-checked="${f.geslacht === k}" aria-pressed="${f.geslacht === k}" data-a="geslacht" data-val="${k}">${t}</button>`).join('')}</div>
     ${f.geslacht ? `<span class="label" style="margin-top:6px">Kies je avatar</span><div class="av-grid" role="radiogroup" aria-label="Avatar">${Array.from({ length: 20 }, (_, i) => `<button class="av-keus ${f.avatar === i ? 'on' : ''}" role="radio" aria-checked="${f.avatar === i}" aria-label="Avatar ${i + 1}" data-a="avatar" data-i="${i}">${avatarSvg(f.geslacht, i, 52)}</button>`).join('')}</div>` : ''}</div>`;
 }
+// D21/W31: eetstijl (naam en uitleg uit het blok eetstijlen in missies.json, versie 10)
+const EETSTIJLEN = [
+  ['gewoon', 'Gewoon diner', 'Iedereen heeft een bord met eten, alles staat tegelijk op tafel.', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-1.7 1-3 3-3 6v3h3v9"/></svg>'],
+  ['gourmet', 'Gourmet of fondue', 'Er wordt aan tafel zelf gebakken of gedoopt, met pannetjes, een grill of steengrill en schaaltjes met sausjes.', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 12h14v3a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4zM17 13h4M8 4c0 1.5 1 1.5 1 3M12 4c0 1.5 1 1.5 1 3"/></svg>'],
+  ['gangen', 'Gangenmenu', 'Er komen gangen na elkaar: voorgerecht, hoofdgerecht, nagerecht.', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 3h12v18H6zM9 8h6M9 12h6M9 16h4"/></svg>'],
+  ['buffet', 'Buffet of hapjes', 'Iedereen pakt zelf hapjes of schaaltjes en eet van een bordje.', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v14M12 17l-3 4h6z"/><circle cx="12" cy="8" r="3"/></svg>'],
+];
 function vNieuw(test) {
   const f = S.form, pr = (b) => (b ? 'true' : 'false'), t = f.test;
   const ctx = [['eten', 'Er wordt gegeten'], ['drinken', 'Er wordt gedronken'], ['gastheer', 'Er is een gastheer of -vrouw'], ['kinderen', 'Kinderen aan tafel'], ...(f.thema === 'kerst' ? [['versiering', 'Kerstversiering op tafel']] : [])];
@@ -296,7 +307,10 @@ function vNieuw(test) {
         <button class="tegel" data-a="set" data-k="thema" data-val="kerst" aria-pressed="${pr(f.thema === 'kerst')}">${f.thema === 'kerst' ? `<span style="color:var(--feestgoud)">${I.ster}</span>` : ''}Kerst</button>
         <button class="tegel" data-a="set" data-k="thema" data-val="algemeen" aria-pressed="${pr(f.thema === 'algemeen')}">${f.thema === 'algemeen' ? `<span style="color:var(--feestgoud)">${I.ster}</span>` : ''}Algemeen</button></div></div>
       <div class="field"><span class="label">Moeilijkheid</span><div class="seg">${['makkelijk', 'gemengd', 'moeilijk'].map((m) => `<button data-a="set" data-k="moeilijkheid" data-val="${m}" aria-pressed="${pr(f.moeilijkheid === m)}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</div></div>
-      <div class="field"><span class="label">Wat gebeurt er aan tafel?</span><div class="chips">${ctx.map(([k, t]) => `<button class="chip" data-a="ctx" data-val="${k}" aria-pressed="${pr(f.context.includes(k))}">${t}</button>`).join('')}</div></div>
+      <div class="field"><span class="label">Wat gebeurt er aan tafel?</span><div class="chips">${ctx.map(([k, t]) => `<button class="chip" data-a="ctx" data-val="${k}" aria-pressed="${pr(f.context.includes(k))}">${t}</button>`).join('')}</div>
+        ${f.context.includes('eten') ? `<div class="eet-blok"><div class="eet-kop"><b>Hoe wordt er gegeten?</b><span>kies er één</span></div>
+          <div class="eet-tegels" role="radiogroup" aria-label="Hoe wordt er gegeten?">${EETSTIJLEN.map(([k, n, u, ico]) => `<button class="eet-tegel" role="radio" aria-checked="${f.eetstijl === k}" data-a="eetstijl" data-val="${k}">${f.eetstijl === k ? `<span class="eet-vink">${I.vink}</span>` : ''}<span class="eet-ico">${ico}</span><b>${n}</b><small>${u}</small></button>`).join('')}</div>
+          <span class="eet-noot">Dan passen de eetopdrachten bij jullie tafel. Alle andere opdrachten blijven gewoon meedoen.</span></div>` : ''}</div>
       <div class="field"><span class="label">Soort opdrachten</span><div class="chips">${soorten.map(([k, t]) => `<button class="chip" data-a="soort" data-val="${k}" aria-pressed="${pr(f.soorten.includes(k))}">${t}</button>`).join('')}</div>
         <span class="hint">${soorten.filter(([k]) => f.soorten.includes(k)).map(([, t, u]) => `${t}: ${u}`).join(' · ')}</span></div>
       <div class="toggle-row"><div><b>Punten tellen</b><span>Uit = alleen gehaald of niet</span></div><button class="toggle" data-a="punten" aria-pressed="${pr(f.punten)}" aria-label="Punten tellen"></button></div>
@@ -395,7 +409,12 @@ function vSessie() {
   if (!s) return vLaden();
   if (s.status === 'lobby') return ik() && !ik().gereed ? vOpstart() : vLobby();
   if (s.status === 'spel') {
-    if (!heeftCeremonie()) return S.uitlegStap < 5 ? vUitleg() : vEnvelop();
+    if (!s.gestart_op) {   // W22: iedereen leest de uitleg; pas als iedereen Gereed is begint het spel
+      if (!ik()?.uitleg_klaar && !heeftCeremonie() && S.uitlegStap < 5) return vUitleg();
+      if (!ik()?.uitleg_klaar) uitlegGereed();
+      return vUitlegWacht();
+    }
+    if (!heeftCeremonie()) return vEnvelop();
     return vSpel();
   }
   if (s.status === 'onthulling') return isHost() ? vOnthullingHost() : vOnthullingSpeler();
@@ -412,16 +431,18 @@ function vOpstart() {
     kop = 'Wie zit hier aan tafel?'; tekst = 'Zo zien de anderen je in de lijst en bij de onthulling.';
     inhoud = profielKiezer();
   } else if (w === 'geluid') {
-    kop = 'Geluid en je zoemer'; tekst = 'Druk je op <b>Betrapt!</b>, dan klinkt je zoemer. Alleen op jouw telefoon. Zet het volume van je telefoon wat hoger: dat kan de app niet zelf.';
-    inhoud = `<div class="seg" style="grid-template-columns:1fr 1fr">${[['aan', 'Geluid aan'], ['uit', 'Liever stil']].map(([k, t]) => `<button data-a="opstart-geluid" data-val="${k}" aria-pressed="${(k === 'aan') === geluidAan()}">${t}</button>`).join('')}</div>
-      ${geluidAan() ? `<span class="label" style="margin-top:6px">Kies je zoemer (tik om te horen)</span>${zoemerKeuze()}` : '<p class="pf-noot">Je kunt het geluid later aanzetten via het menu (⋯).</p>'}`;
+    if (!geluidAan()) ls.set('geluid', 'aan');   // W25: in het opstartscherm staat het geluid altijd aan
+    kop = 'Kies je zoemer'; tekst = 'Roept iemand <b>Betrapt!</b>, dan gaat bij iedereen aan tafel de zoemer af, elk met zijn eigen geluid. Zet het volume van je telefoon flink hoger: dat kan de app niet zelf.';
+    inhoud = `<span class="label" style="margin-top:6px">Tik om te horen en te kiezen</span>${zoemerKeuze()}`;
   } else if (w === 'meldingen') {
     const st = pushKan() ? Notification.permission : 'kan_niet', aan = meldingenAan();
-    kop = 'Meldingen'; tekst = 'Roept iemand <b>Betrapt!</b>, dan trilt je telefoon en krijg je een melding, ook als hij op slot in je zak zit. Ben je zelf betrapt, dan hoor je na een minuut dat je een nieuwe opdracht hebt.';
+    kop = 'Meldingen'; tekst = 'Ben je betrapt terwijl je telefoon in je zak zit? Dan krijg je een melding die blijft staan tot je erop tikt, en die elke 15 seconden terugkomt.';
     inhoud = aan ? `<div class="oz-status ok">${I.vink}<span><b>Meldingen staan aan.</b> Je mist niks.</span></div>`
       : st === 'kan_niet' ? `<div class="oz-status">${I.bel}<span><b>Kan hier niet.</b> Op een iPhone werkt het alleen als Betrapt! op je beginscherm staat (Deel › Zet op beginscherm).</span></div>`
       : st === 'denied' ? `<div class="oz-status">${I.belUit}<span><b>Geblokkeerd.</b> Zet ze aan via de instellingen van je telefoon › Apps › Betrapt! (of je browser) › Meldingen.</span></div>`
       : `<button class="btn groen-rand" data-a="opstart-meldingen">${I.bel}Meldingen toestaan</button>`;
+    inhoud += `<div class="oz-tip"><b>Op Android: maak er een pop-up van</b><span>Houd een melding van Betrapt! ingedrukt › Instellingen (tandwiel) › zet <i>Pop-up</i> of <i>Belangrijk</i> aan, en kies geluid en trillen. Vind je hem niet: Instellingen › Apps › Betrapt! (of Chrome) › Meldingen.</span></div>
+      <div class="oz-tip"><b>Geluid</b><span>Staat de app open (ook op de achtergrond), dan speelt Betrapt! zelf het geluid af, ook als je meldingsgeluiden uit staan. Is de app helemaal dicht, dan hoor je alleen het meldingsgeluid van je telefoon. Dat kan een webapp niet anders.</span></div>`;
   } else {
     const mijn = ls.get('beperkingen', []) || [];
     kop = 'Waar moeten we rekening mee houden?'; tekst = 'Vink aan wat voor jou geldt. Je krijgt dan geen opdrachten die daar niet bij passen, en niemand krijgt een opdracht waarbij dat met jou moet. Alleen jij ziet dit.';
@@ -585,7 +606,7 @@ function vUitleg() {
         <div><span class="i">M</span><span>Mehmet</span><span class="k1">Betrapt!</span></div></div>
         <div class="twee" style="position:relative"><span class="btn klein toegeven" style="height:38px;font-size:13px">Je hebt me!</span><span class="btn klein licht-knop" style="height:38px;font-size:13px">Mooi niet!</span><span class="nr" style="position:absolute;right:-6px;top:-8px">3</span></div></div>
       <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Zie je iemand bezig?</b> Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet.</span></li>
-        <li><span class="nr">2</span><span><b>Zag jij het ook?</b> Druk op Ik zag het ook! als de melding binnenkomt.</span></li>
+        <li><span class="nr">2</span><span><b>Het spel ligt stil.</b> Bij iedereen gaat de zoemer en opent een groot scherm. Zag jij het ook? Druk op Ik zag het ook!</span></li>
         <li><span class="nr">3</span><span><b>De verdachte kiest.</b> Je hebt me! kost hem 5 punten, en na een minuut krijgt hij een nieuwe opdracht. Mooi niet! betekent: gewoon doorspelen.</span></li></ol>
       <p class="uitleg-p klein">De kern raden is genoeg, het hoeft niet woord voor woord. En liegen loont niet: bij de onthulling komt het uit en wordt het rechtgezet.</p>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: punten</button>`;
@@ -606,9 +627,29 @@ function vUitleg() {
       <div class="uitleg-kaarten">${kort.map(([k, t]) => kaart(I.verbod, k, t)).join('')}</div>
       <p class="uitleg-p klein"><b>Wel prima:</b> een foto op je eigen telefoon laten zien of even iets opzoeken. Dat is geen meekijken.</p>
       <p class="uitleg-p klein" style="text-align:center">Alles teruglezen kan tijdens het spel via het menu (⋯).</p>`;
-    knop = `<button class="btn rood" data-a="uitleg-klaar">Geef mij mijn opdracht</button>`;
+    knop = `<button class="btn rood" data-a="uitleg-klaar">${I.vink}Gereed</button><span class="uitleg-gereed-noot">Het spel begint zodra iedereen op Gereed heeft gedrukt.</span>`;
   }
   return `<main class="screen licht uitleg-slide">${kop}${inhoud}<div style="flex-grow:1;min-height:18px"></div>${knop}</main>`;
+}
+
+function uitlegGereed() {
+  if (uitlegGereed.bezig === S.sid) return; uitlegGereed.bezig = S.sid;
+  rpc('uitleg_gereed', { p_sessie: S.sid }).then(laadNu).catch((e) => { uitlegGereed.bezig = null; toast(foutTekst(e)); });
+}
+function vUitlegWacht() {
+  const sp = actief().slice().sort((a, b) => a.volgnr - b.volgnr), klaar = sp.filter((p) => p.uitleg_klaar).length;
+  const wachtLang = (nu() - (vUitlegWacht.sinds ??= nu())) > 60000;
+  return `<main class="screen licht uitleg-wacht">
+    <div class="kop-terug" style="justify-content:flex-end"><button class="iconbtn" data-a="menu" aria-label="Menu">${I.meer}</button></div>
+    <div class="body" style="align-items:center;text-align:center">
+      <span class="stempel-wacht">GEREED</span>
+      <h1 class="titel-serif" style="color:var(--kerstrood)">Even wachten op de rest</h1>
+      <p class="pf-p">Zodra iedereen de uitleg uit heeft, komen de opdrachten binnen en gaat de klok lopen. Voor iedereen tegelijk.</p>
+      <span class="uw-teller">${klaar} van ${sp.length} gereed</span>
+      <div class="uw-lijst">${sp.map((p) => `<div class="uw-rij ${p.uitleg_klaar ? 'ok' : ''}"><span class="uw-av">${avatarVan(p, 34) || esc(p.naam[0]?.toUpperCase())}</span><b>${esc(p.naam)}${p.id === ik()?.id ? ' (jij)' : ''}</b>${p.uitleg_klaar ? `<span class="gr-tag ok">${I.vink}</span>` : '<span class="gr-tag"><i></i><i></i><i></i></span>'}</div>`).join('')}</div>
+    </div>
+    ${echteHost() ? `<div class="foot">${wachtLang ? `<button class="btn ghost klein" data-a="host-start-nu">Niet langer wachten, begin nu</button>` : ''}<p class="foot-note">${wachtLang ? 'Is er iemand weg of reageert iemand niet? Dan kun jij als host toch beginnen.' : 'Iedereen heeft zijn eigen tempo. De klok loopt nog niet.'}</p></div>` : ''}
+  </main>`;
 }
 
 function vEnvelop() {
@@ -726,8 +767,14 @@ function vMissieTab() {
 }
 
 // W1: betrappen vanaf de opdracht-tab: alle spelers in kolommen van 3, met één tik
+// W23: tijdens een betrapping en 5 s na de uitslag kan niemand een ander betrappen
+const BETRAP_RUST = 5000;
+function betrapDicht() {
+  if (openBesch().length) return true;
+  return S.besch.some((b) => ['toegegeven', 'afgewezen'].includes(b.status) && b.afgerond_op && nu() - new Date(b.afgerond_op).getTime() < BETRAP_RUST);
+}
 function vBetrapGrid() {
-  const me = ik(), open = openBesch();
+  const me = ik(), open = openBesch(), dicht = betrapDicht();
   const sp = actief().filter((p) => p.id !== me?.id).sort((a, b) => a.volgnr - b.volgnr);
   if (!sp.length) return '';
   return `<section class="betrap" aria-label="Wie betrap je?"><span class="betrap-t">Wie betrap je? Eén tik is genoeg.</span>
@@ -738,6 +785,7 @@ function vBetrapGrid() {
       else if (p.opdracht_status === 'klaar') knop = `<span class="bk-knop wacht">klaar<small>geen opdracht</small></span>`;
       else if (b && doetMee(b.id)) knop = `<button class="bk-knop mee" data-a="open-besch" data-id="${b.id}">Jij zag het</button>`;
       else if (b) knop = `<button class="bk-knop ook" data-a="meedoen" data-id="${b.id}">Ik zag het<br>ook!</button>`;
+      else if (dicht) knop = `<span class="bk-knop dicht" aria-label="Even wachten">Betrapt!</span>`;
       else knop = `<button class="bk-knop" data-a="betrap" data-id="${p.id}" aria-label="Betrap ${esc(p.naam)}">Betrapt!</button>`;
       return `<div class="bk ${p.opdracht_status !== 'actief' ? 'grijs' : ''}"><span class="bk-i ${p.geslacht ? 'av' : ''}">${avatarVan(p, 36) || esc(p.naam[0]?.toUpperCase())}</span><span class="bk-naam">${esc(p.naam)}</span>${knop}</div>`;
     }).join('')}</div></section>`;
@@ -760,11 +808,12 @@ function vMissieKaart(m) {
     <div class="ds2-map">${CLIP.replace('class="ds-clip"', 'class="ds-clip ds2-clip"')}
       <div class="ds2-dicht" aria-hidden="true"><div class="ds-regels"><span>AGENT: ${esc((me?.naam || '').toUpperCase())}</span><span>ONTVANGEN: ${tijd(m.toegewezen_op)}</span></div>
         <div class="ds-midden"><span class="stempel-geheim ${S.briefje && S.briefje.tot > nu() && eenmaal('gh' + S.briefje.tot) ? 'klapklein' : ''}">GEHEIM</span></div></div>
-      <div class="ds2-open">
-        <div class="ds-veld"><span class="ds-lbl">OPDRACHT</span><p class="ds2-tekst">${nadruk(m.tekst, [m.doelwit, m.woord])}</p></div>
+      <div class="ds2-open" id="vel">
+        <div class="ds-veld"><span class="ds-lbl">OPDRACHT · DOSSIER ${dossierNr(me?.id, Math.floor(new Date(m.toegewezen_op).getTime() / 60000))}</span><p class="ds2-tekst">${nadruk(m.tekst, [m.doelwit, m.woord])}</p></div>
         <div class="ds-grid ${m.woord ? '' : 'een'}"><div class="${m.doelwit ? 'ds-doel' : ''}"><span class="ds-lbl">DOELWIT</span><b>${esc(m.doelwit || 'Niemand speciaal')}</b></div>
           ${m.woord ? `<div class="ds-doel"><span class="ds-lbl">WOORD</span><b>${esc(m.woord)}</b></div>` : ''}</div>
-        ${m.uitleg ? `<div class="ds-veld"><span class="ds-lbl">GEFLIKT ALS</span><span class="ds2-uitleg">${esc(m.uitleg)}</span></div>` : ''}</div>
+        ${m.uitleg ? `<div class="ds-veld"><span class="ds-lbl">GEFLIKT ALS</span><span class="ds2-uitleg">${esc(m.uitleg)}</span></div>` : ''}
+        <span class="ds-lbl vel-voet">ONTVANGEN ${tijd(m.toegewezen_op)}${S.sessie?.punten_aan ? ` · NU NOG +${punten8(missieSec())}` : ''}</span></div>
       <div class="ds2-strook" id="leesstrook" tabindex="0" role="button" aria-label="Houd hier vast om je opdracht te lezen"><i class="vulbalk" aria-hidden="true"></i>
         <span class="dicht-t">${I.hand}Houd hier vast om te lezen</span><span class="open-t">${I.hand}Open zolang je vasthoudt · loslaten = dicht</span></div>
     </div></div>`;
@@ -799,6 +848,38 @@ function vOverlay() {
     <button class="btn klein" data-a="kies-terug">Nee, terug</button></div></div>` : ''}</div>`;
 }
 
+// D17/W23/W24: zodra iemand Betrapt! roept, ligt het spel stil. Groot scherm voor iedereen behalve de verdachte,
+// zonder weg terug; het sluit vanzelf als de verdachte kiest (daarna de uitslag).
+function vBetrapScherm() {
+  if (S.view !== 'sessie' || S.sessie?.status !== 'spel' || !heeftCeremonie()) return '';
+  const me = ik(), b = openBesch()[0];
+  if (!b || !me || b.beschuldigde_id === me.id) { vBetrapScherm.laatste = null; return ''; }
+  const nieuw = vBetrapScherm.laatste !== b.id; vBetrapScherm.laatste = b.id;
+  const d = deelnemers(b.id), eerste = speler(b.eerste_beschuldiger_id), verd = speler(b.beschuldigde_id);
+  const ikEerste = b.eerste_beschuldiger_id === me.id, mee = !ikEerste && doetMee(b.id), vn = vnw(verd);
+  const ini = (p, rand) => { const a = avatarVan(p, 58); return `<span class="bs-ini" style="border-color:${rand}">${a || esc((p?.naam || '?')[0].toUpperCase())}</span>`; };
+  const ook = d.filter((x) => x.rol !== 'eerste');
+  const kop = ikEerste ? `Jij betrapt ${esc(verd?.naam)}` : `${esc(eerste?.naam)} betrapt ${esc(verd?.naam)}!`;
+  const uitleg = ikEerste ? `Zeg nu hardop wat je denkt dat ${vn.hij} doet.` : `${esc(eerste?.naam)} zegt hardop wat ${vnw(eerste).hij} zag. Zag jij het ook? Doe dan mee, zolang ${esc(verd?.naam)} nog niet gekozen heeft.`;
+  return `<div class="bs ${nieuw ? 'anim' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="bs-kop"><div class="bs-in">
+    <div class="bs-top"><span>${I.pauze || ''}Het spel ligt stil</span><span>opdrachtklok staat stil</span></div>
+    <div class="bs-midden">
+      <span class="bs-stempel">BETRAPT?</span>
+      <div class="bs-wie"><div>${ini(eerste, '#E9C774')}<b>${ikEerste ? 'Jij' : esc(eerste?.naam)}</b></div>
+        <svg width="54" height="22" viewBox="0 0 54 22" fill="none" stroke="#F2A196" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 11h46M40 3l8 8-8 8"/></svg>
+        <div>${ini(verd, '#E5584B')}<b>${esc(verd?.naam)}</b></div></div>
+      <h1 id="bs-kop">${kop}</h1><p>${uitleg}</p></div>
+    <div class="bs-zagen"><span class="bs-k">Zagen het ook</span><div class="bs-chips">${ook.length ? ook.map((x) => `<span class="bs-chip ${x.speler_id === me.id ? 'ik' : ''} ${eenmaal('bc' + b.id + x.speler_id) ? 'erin' : ''}">${x.speler_id === me.id ? 'Jij' : esc(naam(x.speler_id))}</span>`).join('') : '<span class="bs-leeg">Nog niemand</span>'}</div></div>
+    <div style="flex-grow:1"></div>
+    <div class="bs-voet">
+      ${ikEerste ? `<span class="bs-label">${I.vink}Jij riep als eerste · +6 of −3</span>`
+        : mee ? `<span class="bs-label">${I.vink}Jij zag het ook</span>`
+        : `<button class="bs-ook" data-a="meedoen" data-id="${b.id}" ${S.bezig ? 'disabled' : ''}><b>Ik zag het ook!</b><small>klopt +2 · klopt niet −2</small></button>`}
+      <div class="bs-wacht" role="status"><span class="bs-stip" aria-hidden="true"><i></i><i></i><i></i></span>Wachten op de uitslag van ${esc(verd?.naam)}</div>
+      <span class="bs-noot">Niemand kan nu een ander betrappen. Dit scherm sluit zodra ${esc(verd?.naam)} gekozen heeft.</span>
+    </div></div></div>`;
+}
+
 function vUitslag() {
   const u = S.uitslag;
   if (!u) { vUitslag.laatste = null; return ''; }
@@ -817,7 +898,7 @@ function huidig() {
   const s = S.sessie, id = s.onthul_volgorde?.[s.onthul_index];
   const data = S.onthulling?.find((x) => x.speler_id === id);
   const k = Math.max(1, data?.opdrachten?.length || 0);
-  return { id, data, stap: s.onthul_stap, n: s.onthul_volgorde?.length || 0, i: s.onthul_index, j: Math.min(s.onthul_opdracht || 0, k - 1), k };
+  return { id, data, stap: s.onthul_stap, n: s.onthul_volgorde?.length || 0, i: s.onthul_index, j: Math.min(s.onthul_opdracht || 0, k - 1), k, rij: k > 1 && (s.onthul_opdracht || 0) >= k };
 }
 const STEMPELS = { geflikt: 'GEFLIKT', betrapt: 'BETRAPT', gelogen: 'GELOGEN', kan_niet: 'KAN NIET', niet_af: 'NIET AF' };
 const ongezien = (o) => o.uitkomst === 'geflikt' && !(o.afgewezen || []).length;
@@ -833,8 +914,56 @@ function revealAnim() {
   const nieuw = revealAnim.laatste !== k; revealAnim.laatste = k; return nieuw ? 'anim' : '';
 }
 const REDEN = { ontbreekt: 'Er ontbreekt iets', kan_niet: 'Kan niet (meer)', beperking: 'Past niet bij mijn beperking' };
+// D19: dossiers op een stapel. Alle dossiers van een speler staan al in de pagina; een klik verandert alleen
+// transform en opacity (eerst in de oude stand getekend, dan in het volgende beeld naar de nieuwe stand).
+const STEMPELKLEUR2 = { GEFLIKT: '#2F7D52', ONGEZIEN: '#2F4F9A', BETRAPT: '#C2372C', GELOGEN: '#8E1C6B', 'KAN NIET': '#6B5A4E', 'NIET AF': '#8A7B62' };
+function stapelStand(idx, j, rij) {
+  if (rij) return { t: 'none', o: 1, z: 10 + idx, st: true };
+  if (idx < j) return { t: 'translate(120vw, 60px) rotate(16deg)', o: 0, z: 100 - idx, st: true };
+  const d = idx - j;
+  return { t: `translate(${d * 10}px, ${-d * 10}px) rotate(${d === 0 ? -1 : d % 2 ? 2.2 : -2.6}deg)`, o: d > 3 ? 0 : 1, z: 100 - idx, st: d === 0 };
+}
+function dossierWie(o, data) {
+  if (o.uitkomst === 'geflikt') { const g = o.getuigen || []; return g.length ? `${namenLijst(g)} ${g.length > 1 ? 'zagen' : 'zag'} het gebeuren.` : 'Niemand gekozen als getuige.'; }
+  if (o.uitkomst === 'betrapt') { const b = o.betrapt || {}, ook = (b.punten || []).filter((x) => x.rol !== 'eerste').map((x) => x.naam); return `${b.eerste || 'Iemand'} betrapte ${data.naam}${ook.length ? `, ${namenLijst(ook)} zag${ook.length > 1 ? 'en' : ''} het ook` : ''}.`; }
+  if (o.uitkomst === 'gelogen') { const a = (o.afgewezen || []).find((x) => x.toch_raak) || {}, e = (a.punten || []).find((x) => x.rol === 'eerste')?.naam || 'Iemand'; return `${e} betrapte ${data.naam}. ${data.naam} zei Mooi niet!`; }
+  if (o.uitkomst === 'kan_niet') return `Reden: ${(REDEN[o.reden] || o.reden || '?').toLowerCase()}.`;
+  return 'Liep nog toen de tijd om was.';
+}
+function dossierUitleg(o) {
+  return o.uitkomst === 'geflikt' ? `na ${o.minuten} min` : o.uitkomst === 'betrapt' ? 'betrapt' : o.uitkomst === 'gelogen' ? 'rechtgezet'
+    : o.uitkomst === 'kan_niet' ? (o.oordeel === 'onterecht' ? 'onterecht' : 'host beslist') : 'niet af';
+}
+function vStapel(data, j, rij) {
+  const ops = data.opdrachten || [], vorig = vStapel.stand?.id === data.speler_id ? vStapel.stand : { j, rij };
+  const tot = ops.reduce((t, o) => t + (o.punten || 0), 0);
+  const kaarten = ops.map((o, idx) => {
+    const st = stapelStand(idx, vorig.j, vorig.rij), naamSt = o.uitkomst === 'geflikt' && ongezien(o) ? 'ONGEZIEN' : STEMPELS[o.uitkomst];
+    const tijdRegel = o.uitkomst === 'geflikt' ? `${tijd(o.toegewezen_op)} → ${tijd(o.afgerond_op)}` : o.uitkomst === 'niet_af' ? `${tijd(o.toegewezen_op)} → einde` : tijd(o.afgerond_op || o.toegewezen_op);
+    return `<div class="sd ${st.st ? 'st-aan' : ''}" data-idx="${idx}" style="transform:${st.t};opacity:${st.o};z-index:${st.z}" aria-hidden="${!rij && idx !== j}">
+      <div class="sd-kop typ"><span>DOSSIER ${dossierNr(data.speler_id, idx + 1)}</span><span>${tijdRegel}</span></div>
+      <p class="sd-tekst typ">${esc(o.tekst)}</p>
+      <span class="sd-wie">${esc(dossierWie(o, data))}</span>
+      <div class="sd-voet"><span>${dossierUitleg(o)}</span><b style="color:${o.punten > 0 ? '#2F7D52' : o.punten < 0 ? '#B3262E' : '#6B5A4E'}">${fmtPt(o.punten || 0)}</b></div>
+      <span class="sd-stempel" style="--sk:${STEMPELKLEUR2[naamSt]}">${naamSt}</span></div>`;
+  }).join('');
+  return `<div class="stapel ${rij ? 'rij' : ''}" data-sp="${data.speler_id}" data-j="${j}" data-rij="${rij ? 1 : 0}" style="--n:${ops.length}">${kaarten}</div>
+    <div class="stapel-teller">${rij ? `${ops.length} opdrachten · samen <b>${fmtPt(tot)}</b>` : `opdracht ${j + 1} van ${ops.length}`}</div>`;
+}
+// Na het tekenen: in het volgende beeld naar de nieuwe stand (alleen transform en opacity)
+function animeerStapel() {
+  const el = document.querySelector('.stapel'); if (!el) { vStapel.stand = null; return; }
+  const j = Number(el.dataset.j), rij = el.dataset.rij === '1', id = el.dataset.sp;
+  const kaarten = el.querySelectorAll('.sd');
+  void el.offsetHeight;
+  requestAnimationFrame(() => kaarten.forEach((k) => {
+    const st = stapelStand(Number(k.dataset.idx), j, rij);
+    k.style.transform = st.t; k.style.opacity = st.o; k.style.zIndex = st.z; k.classList.toggle('st-aan', st.st);
+  }));
+  vStapel.stand = { id, j, rij };
+}
 function vOnthullingInhoud(groot) {
-  const { data, stap, j, k } = huidig();
+  const { data, stap, j, k, rij: alles } = huidig();
   if (!data) return `<div class="spinner"></div>`;
   if (stap === 'naam') {
     return `<span class="ont-ster" aria-hidden="true">${I.ster}</span>${(() => { const a = avatarVan(S.spelers.find((x) => x.id === data.speler_id), groot ? 112 : 88); return a ? `<span class="ont-av">${a}</span>` : ''; })()}<span class="ondertitel2">Het dossier van</span><h2 class="grote-naam">${esc(data.naam)}</h2>
@@ -842,20 +971,15 @@ function vOnthullingInhoud(groot) {
   }
   const host = groot && S.sessie.status === 'onthulling';
   const ops = data.opdrachten || [], o = ops[j];
-  const tabs = ops.length > 1 ? `<div class="ont-tabs" role="tablist">${ops.map((x, t) => `<button role="tab" aria-selected="${t === j}" class="${t === j ? 'aan' : ''} u-${x.uitkomst}" ${host ? `data-a="onthul-naar" data-i="${t}"` : 'disabled'}>${t + 1} ${status(x)[1].toUpperCase()}</button>`).join('')}</div>` : '';
   const rij = (n, r, pt, was) => `<div class="ok-rij"><span>${esc(n)} <i>${r}</i></span>${was != null ? `<s class="was">${fmtPt(was)}</s>` : ''}<b class="${pt > 0 ? 'plus' : pt < 0 ? 'min' : 'nul'}">${fmtPt(pt)}</b></div>`;
   const rol = (r) => (r === 'eerste' ? 'riep Betrapt!' : 'zag het ook');
   if (!o) {
     return `<div class="onthul-grid"><div class="links"><div class="ont-kop"><h2 class="ont-naam">${esc(data.naam)}</h2></div>
       <div class="ont-kaart"><span class="h">Geen opdrachten vanavond</span></div></div></div>`;
   }
-  const st = o.uitkomst, stempels = st === 'geflikt' && ongezien(o) ? ['GEFLIKT', 'ONGEZIEN'] : [STEMPELS[st]];
-  const meta = `ONTVANGEN ${tijd(o.toegewezen_op)} · ${st === 'geflikt' ? `GEFLIKT ${tijd(o.afgerond_op)} (${o.minuten} MIN)` : STEMPELS[st]} · ${fmtPt(o.punten)}`;
-  const links = `<div class="links"><div class="ont-kop"><h2 class="ont-naam">${esc(data.naam)}</h2><span class="typ">DOSSIER ${dossierNr(data.speler_id)} · OPDRACHT ${j + 1} VAN ${k}</span></div>
-    ${tabs}
-    <div class="ont-blad"><span class="typ ont-lbl">OPDRACHT</span><p class="ont-tekst typ">${esc(o.tekst)}</p>
-      <span class="typ ont-meta">${meta}</span>
-      ${stempels.map((x, t) => `<span class="stempel groot s${t}" style="--sk:${STEMPELKLEUR[x]}" aria-label="Stempel: ${x}">${x}</span>`).join('')}</div></div>`;
+  const st = o.uitkomst;
+  const links = `<div class="links"><div class="ont-kop"><h2 class="ont-naam">Het dossier van ${esc(data.naam)}</h2></div>${vStapel(data, j, alles)}</div>`;
+  if (alles) return `<div class="onthul-grid met-zij">${links}<div class="ont-zij"><div class="ont-kaart"><span class="k">Alles op een rij</span><span class="h">${esc(data.naam)}: ${k} opdrachten</span><span class="o">Opdrachten samen ${fmtPt(ops.reduce((t, x) => t + (x.punten || 0), 0))}</span></div></div></div>`;
   const kaarten = [];
   if (st === 'geflikt') {
     const g = o.getuigen || [];
@@ -889,9 +1013,10 @@ function vOnthullingInhoud(groot) {
   return `<div class="onthul-grid met-zij">${links}<div class="ont-zij">${kaarten.join('')}</div></div>`;
 }
 function volgendeLabel() {
-  const { stap, n, i, j, k } = huidig();
+  const { stap, n, i, j, k, rij } = huidig();
   if (stap === 'naam') return k > 1 ? 'Onthul de opdrachten' : 'Onthul de opdracht';
-  if (j < k - 1) return 'Volgende opdracht';
+  if (!rij && j < k - 1) return 'Volgende opdracht';
+  if (!rij && k > 1) return 'Alles op een rij';
   return i < n - 1 ? 'Volgende speler' : null;
 }
 function vOnthullingHost() {
@@ -911,6 +1036,27 @@ function vOnthullingSpeler() {
     <div class="foot" style="width:100%;max-width:480px;margin:0 auto"><p class="foot-note" style="color:#F0D9C9;font-size:15px">Kijk mee op het scherm van de host.</p></div></main>`;
 }
 
+// D20: eindstand in zes kolommen per speler
+function vEindTabel(sp, punten, chip, winnaars) {
+  const tel = (p) => {
+    const ops = S.onthulling?.find((o) => o.speler_id === p.id)?.opdrachten || [];
+    const mijn = S.deel.filter((d) => d.speler_id === p.id && S.besch.find((b) => b.id === d.beschuldiging_id && b.status !== 'vervallen'));
+    return {
+      zelf: S.besch.filter((b) => b.beschuldigde_id === p.id && (b.status === 'toegegeven' || b.toch_raak)).length,
+      ander: mijn.length, goed: mijn.filter((d) => d.punten > 0).length,
+      gekregen: ops.length, geflikt: ops.filter((o) => o.uitkomst === 'geflikt').length,
+    };
+  };
+  const kol = (t) => `<span role="columnheader">${t}</span>`;
+  return `<div class="et" role="table" aria-label="Eindstand per speler">
+    <div class="et-groepen" aria-hidden="true"><span class="g3">Betrappen</span><span class="g2">Opdrachten</span><span></span></div>
+    <div class="et-kop" role="row">${kol('Zelf<br>betrapt')}${kol('Ander<br>betrapt')}${kol('Daarvan<br>goed')}${kol('Gekregen')}${kol('Geflikt')}${kol(punten ? 'Punten' : 'Gehaald')}</div>
+    ${sp.map((p, i) => { const t = tel(p); return `<div class="et-speler ${punten && winnaars.includes(p) ? 'winnaar' : ''}" role="rowgroup">
+      <div class="et-naam" role="row"><span role="cell"><span class="pos">${punten ? i + 1 : ''}</span>${p.geslacht ? `<span class="rang-av">${avatarVan(p, 24)}</span>` : ''}<b>${esc(p.naam)}</b>${chip(p)}</span></div>
+      <div class="et-getallen" role="row"><span role="cell">${t.zelf}</span><span role="cell">${t.ander}</span><span role="cell">${t.goed}</span><span role="cell">${t.gekregen}</span><span role="cell">${t.geflikt}</span>
+        <span role="cell" class="pt">${punten ? p.eindscore ?? 0 : p.missie_gehaald ? I.vink : '–'}</span></div></div>`; }).join('')}
+  </div>`;
+}
 function vScorebord() {
   const sp = actief().slice().sort((a, b) => (b.eindscore ?? 0) - (a.eindscore ?? 0) || a.volgnr - b.volgnr);
   const punten = S.sessie.punten_aan, top = sp[0];
@@ -946,7 +1092,7 @@ function vScorebord() {
       ${speurder ? `<div><span class="k">Haviksoog</span><b>${esc(naam(speurder))}</b><span>Wie het vaakst terecht iemand betrapte. ${esc(naam(speurder))} zat ${raak[speurder]} van de ${totaal[speurder]} keer goed.</span></div>` : ''}
       ${radar ? `<div><span class="k">Onder de radar</span><b>${esc(radar.naam)}</b><span>Wie het minst verdacht werd. ${verdacht(radar.id) ? `Maar ${verdacht(radar.id)} keer riep iemand Betrapt! naar ${esc(radar.naam)}.` : `Niemand riep ook maar één keer Betrapt! naar ${esc(radar.naam)}.`}</span></div>` : ''}
     </div>
-    <div class="rang">${sp.map((p, i) => `<div><span class="pos">${punten ? i + 1 : ''}</span>${p.geslacht ? `<span class="rang-av">${avatarVan(p, 30)}</span>` : ''}<span class="n">${esc(p.naam)}</span>${chip(p)}${punten ? `<span class="pt">${p.eindscore ?? 0}</span>` : `<span style="width:22px;color:${p.missie_gehaald ? 'var(--feestgoud)' : 'transparent'}">${I.vink}</span>`}</div>`).join('')}</div>
+    ${vEindTabel(sp, punten, chip, winnaars)}
     ${Object.keys(correctie).length || Object.keys(gelogen).length ? '<p class="rg-uitleg">Rechtgezet = bij de onthulling bleek een Mooi niet! gelogen. De betrappers kregen hun punten alsnog, de lieger −5.</p>' : ''}
     <button class="btn ghost klein es-alle" data-a="missies-terug">Alle opdrachten terugzien</button>
     <div class="es-knoppen">${echteHost() ? `<button class="btn fk" data-a="nieuwe-ronde">Nog een ronde</button>` : `<span class="es-wacht">Nog een ronde? Dat kiest de host.</span>`}
@@ -1089,7 +1235,7 @@ function tik() {
     const lang = (nu() - new Date(b.laatste_meedoen).getTime()) / 1000 > HOST_SLUIT, key = b.id + b.laatste_meedoen;
     if (lang && !wasNul.has(key + 'lang')) { wasNul.add(key + 'lang'); rerender = true; }
     // W5: wie betrapt is, trilt elke 15 seconden tot hij kiest
-    if (b.beschuldigde_id === ik()?.id && heeftCeremonie() && Date.now() - (tik.gezoemd || 0) >= HERINNER) { tik.gezoemd = Date.now(); tril(TRIL.betrapt); }
+    if (b.beschuldigde_id === ik()?.id && heeftCeremonie() && Date.now() - (tik.gezoemd || 0) >= HERINNER) { tik.gezoemd = Date.now(); tril(TRIL.betrapt); speel('seintje'); }
   }
   document.querySelectorAll('[data-tijdblok]').forEach((e) => { const ms = Number(e.dataset.tijdblok) - nu(); if (ms <= LAATSTE10 && !e.classList.contains('rood')) rerender = true; e.classList.toggle('rood', ms <= LAATSTE10); const bk = e.querySelector('[data-tijdbalk]'); if (bk) bk.style.width = Math.min(100, Math.max(0, 100 - (ms / SPELDUUR) * 100)) + '%'; });
   document.querySelectorAll('[data-speltijd]').forEach((e) => { const ms = Number(e.dataset.speltijd) - nu(); e.textContent = fmtMin(ms); if (ms <= 0 && !tik.eindPing) { tik.eindPing = true; ping(); } });
@@ -1097,6 +1243,8 @@ function tik() {
   document.querySelectorAll('[data-wacht]').forEach((e) => { const ms = Number(e.dataset.wacht) - nu(); e.textContent = fmtMin(ms); if (ms <= 0 && !tik.wachtLaad) { tik.wachtLaad = true; laadMissie().then(() => { tik.wachtLaad = false; render(); }); } });
   document.querySelectorAll('[data-wachtbalk]').forEach((e) => { e.style.width = Math.max(0, Math.min(100, (Number(e.dataset.wachtbalk) - nu()) / 600)) + '%'; });
   if (S.briefje && S.briefje.tot <= nu()) { S.briefje = null; rerender = true; }
+  { const bd = betrapDicht(); if (tik.bd !== bd) { tik.bd = bd; rerender = true; } }
+  if (!S.sessie.gestart_op && vUitlegWacht.sinds && !document.querySelector('[data-a="host-start-nu"]') && echteHost() && nu() - vUitlegWacht.sinds > 60000) rerender = true;
   if (rerender) return render();
   tikTimer = setTimeout(tik, 250);
 }
@@ -1119,7 +1267,7 @@ async function laadAlles() {
   if (ses.error || spl.error) { console.warn(ses.error || spl.error); return; }
   if (!ses.data) return verlaat(S.eersteLaad ? null : 'Deze avond bestaat niet meer, of je bent van tafel gehaald.');
   if (ses.data.status === 'geannuleerd') return verlaat('De host heeft de avond geannuleerd.');
-  const vorig = { status: S.sessie?.status, ost: ik()?.opdracht_status, als: ik()?.id, stap: S.sessie && `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}`, versie: S.sessie?.onthul_versie };
+  const vorig = { status: S.sessie?.status, ost: ik()?.opdracht_status, als: ik()?.id, stap: S.sessie && `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}`, versie: S.sessie?.onthul_versie, start: S.sessie?.gestart_op };
   S.sessie = ses.data; S.spelers = spl.data || []; S.deel = dee.data || []; S.overnames = ove.data || [];
   const nieuweBesch = bes.data || [];
   if (!ik()) return verlaat(S.eersteLaad ? null : 'Je zit niet meer aan deze tafel.');
@@ -1127,15 +1275,15 @@ async function laadAlles() {
   S.besch = nieuweBesch;
   ls.set('sessie', { sid, code: S.sessie.code });
   const beschSleutel = S.besch.map((b) => b.id + b.status + b.toch_raak).join();
-  if (S.sessie.status === 'spel' && (!S.missie || vorig.status !== 'spel' || vorig.ost !== ik().opdracht_status || vorig.als !== ik().id || laadAlles.besch !== beschSleutel)) await laadMissie();
+  if (S.sessie.status === 'spel' && (!S.missie || vorig.status !== 'spel' || vorig.start !== S.sessie.gestart_op || vorig.ost !== ik().opdracht_status || vorig.als !== ik().id || laadAlles.besch !== beschSleutel)) await laadMissie();
   if (['onthulling', 'einde'].includes(S.sessie.status) && (!S.onthulling || vorig.status !== S.sessie.status || laadAlles.besch !== beschSleutel || vorig.versie !== S.sessie.onthul_versie)) {
     try { S.onthulling = await rpc('onthulling_data', { p_sessie: sid }); } catch (e) { console.warn(e); }
   }
   laadAlles.besch = beschSleutel;
   if (S.sessie.status === 'onthulling' && vorig.stap !== `${S.sessie.onthul_index}${S.sessie.onthul_stap}${S.sessie.onthul_opdracht}` && S.sessie.onthul_stap === 'missie' && isHost()) {
-    const h = huidig(), o = h.data?.opdrachten?.[h.j]; if (o) setTimeout(bonk, 520); if (o?.uitkomst === 'geflikt') setTimeout(() => feest(true), 900);
+    const h = huidig(), o = h.data?.opdrachten?.[h.j]; if (o?.uitkomst === 'geflikt') setTimeout(() => feest(true), 900);   // D18: onthulling zonder geluid
   }
-  if (S.sessie.status === 'spel' && vorig.status === 'lobby') { S.uitlegStap = 0; S.envelop = 'dicht'; }
+  if (S.sessie.status === 'spel' && vorig.status === 'lobby') { S.uitlegStap = 0; S.envelop = 'dicht'; uitlegGereed.bezig = null; vUitlegWacht.sinds = null; }
   if (S.sessie.status === 'lobby' && vorig.status && vorig.status !== 'lobby') { S.missie = null; S.onthulling = null; S.uitslag = null; S.sheet = null; tik.eindPing = false; } // W12: nieuwe ronde
   if (S.sessie.status === 'spel' && !S.missie?.heeft_missie) tik.eindPing = false;
   S.eersteLaad = false;
@@ -1170,8 +1318,9 @@ function meldingen(nieuw) {
   for (const b of nieuw) {
     const was = oud.get(b.id);
     if (b.status === 'open') {
-      if (!S.gezien.has(b.id) && b.beschuldigde_id !== me.id && !doetMee(b.id) && !S.eersteLaad && !S.sheet) { S.sheet = { type: 'melding', id: b.id }; tril(TRIL.melding); }
-      if (b.beschuldigde_id === me.id && !S.gezien.has(b.id)) { tril(TRIL.betrapt); tik.gezoemd = Date.now(); }
+      // W25: zoemer bij iedereen (eigen keuze per telefoon); W26: de verdachte hoort het seintje
+      if (!S.gezien.has(b.id) && b.beschuldigde_id !== me.id && !S.eersteLaad) { if (S.sheet?.type !== 'menu') S.sheet = null; tril(TRIL.melding); zoemer(); }
+      if (b.beschuldigde_id === me.id && !S.gezien.has(b.id)) { tril(TRIL.betrapt); speel('seintje'); tik.gezoemd = Date.now(); }
       S.gezien.add(b.id);
     } else if (was && was.status === 'open' && b.status !== 'vervallen' && !S.gezien.has(b.id + ':uit')) {
       const d = S.deel.filter((x) => x.beschuldiging_id === b.id);
@@ -1183,6 +1332,7 @@ function meldingen(nieuw) {
         rijen: [...d.sort((x, y) => (x.rol === 'eerste' ? -1 : 1)).map((x) => ({ naam: x.speler_id === me.id ? 'Jij' : naam(x.speler_id), rol: x.rol === 'eerste' ? 'riep Betrap!' : 'zag het ook', pt: x.punten })),
           { naam: b.beschuldigde_id === me.id ? 'Jij' : naam(b.beschuldigde_id), rol: b.status === 'toegegeven' ? 'betrapt' : 'speelt door', pt: b.status === 'toegegeven' ? -5 : null }],
       };
+      if (!S.eersteLaad) speel(b.status === 'toegegeven' ? 'celdeur' : 'toeter');   // W28
       // W6: de uitslag blijft staan tot je tikt
       if (S.sheet && ['melding', 'open-besch'].includes(S.sheet.type) && S.sheet.id === b.id) S.sheet = null;
     }
@@ -1237,9 +1387,10 @@ function audio() {
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
       AC = new (window.AudioContext || window.webkitAudioContext)();
       const comp = AC.createDynamicsCompressor();
-      comp.threshold.value = -14; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.15;
-      MASTER = AC.createGain(); MASTER.gain.value = 1.8;
-      MASTER.connect(comp).connect(AC.destination);
+      comp.threshold.value = -18; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.12;
+      MASTER = AC.createGain(); MASTER.gain.value = 1.0;
+      const uit = AC.createGain(); uit.gain.value = 0.9;
+      MASTER.connect(comp).connect(uit).connect(AC.destination);
     }
     if (AC.state === 'suspended') AC.resume();
     return AC;
@@ -1261,23 +1412,91 @@ function bonk() {
   const ctx = audio(); if (!ctx) return;
   try { toon(ctx, { f1: 150, f2: 45, duur: 0.32, piek: 0.95 }); toon(ctx, { type: 'triangle', f1: 90, f2: 40, duur: 0.22, piek: 0.5 }); } catch {}
 }
-// Zoemer bij Betrapt! (alleen op de telefoon van wie drukt): kort spelshow-geluid
-const ZOEMERS = [
-  ['Spelshow', (c) => { toon(c, { type: 'sawtooth', f1: 146, duur: 0.42, piek: 0.32, filter: 1400 }); toon(c, { type: 'square', f1: 151, duur: 0.42, piek: 0.18, filter: 1100 }); toon(c, { type: 'sine', f1: 73, duur: 0.42, piek: 0.4 }); }],
-  ['Scheidsrechter', (c) => { toon(c, { f1: 2600, duur: 0.18, piek: 0.28, vib: [38, 90] }); toon(c, { f1: 2600, t: 0.24, duur: 0.42, piek: 0.28, vib: [38, 90] }); }],
-  ['Toeter', (c) => { toon(c, { type: 'square', f1: 392, duur: 0.36, piek: 0.2, filter: 1800 }); toon(c, { type: 'square', f1: 494, duur: 0.36, piek: 0.16, filter: 1800 }); }],
-  ['Ding-dong', (c) => { toon(c, { f1: 880, duur: 0.7, piek: 0.5, galm: true }); toon(c, { f1: 698, t: 0.32, duur: 0.9, piek: 0.5, galm: true }); }],
-  ['Sirene', (c) => { toon(c, { type: 'triangle', f1: 600, f2: 1200, duur: 0.35, piek: 0.4 }); toon(c, { type: 'triangle', f1: 1200, f2: 600, t: 0.35, duur: 0.35, piek: 0.4 }); }],
-  ['Laser', (c) => { toon(c, { type: 'square', f1: 1600, f2: 180, duur: 0.32, piek: 0.18, filter: 3000 }); }],
-  ['Gong', (c) => { toon(c, { f1: 98, duur: 1.4, piek: 0.6, galm: true }); toon(c, { f1: 196.5, duur: 1.1, piek: 0.25, galm: true }); toon(c, { f1: 293, duur: 0.8, piek: 0.12, galm: true }); }],
-  ['Bliep-bliep', (c) => { toon(c, { type: 'square', f1: 1046, duur: 0.1, piek: 0.18, filter: 2500 }); toon(c, { type: 'square', f1: 1046, t: 0.16, duur: 0.1, piek: 0.18, filter: 2500 }); }],
-  ['Tadaa', (c) => { [523.25, 659.25, 783.99].forEach((f, i) => toon(c, { type: 'triangle', f1: f, t: i * 0.09, duur: 0.5, piek: 0.4, galm: true })); }],
-  ['Stempel', (c) => { toon(c, { f1: 150, f2: 45, duur: 0.32, piek: 0.95 }); toon(c, { type: 'triangle', f1: 90, f2: 40, duur: 0.22, piek: 0.5 }); }],
-];
+// D18: geluiden uit het ontwerp (Web Audio, zonder bestanden). Alles via MASTER → compressor.
+function sToon(c, type, f, t0, dur, vol, eind) {
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (eind) o.frequency.linearRampToValueAtTime(eind, t0 + dur);
+  g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+  g.gain.setValueAtTime(vol, t0 + dur - 0.03); g.gain.linearRampToValueAtTime(0, t0 + dur);
+  o.connect(g); g.connect(MASTER); o.start(t0); o.stop(t0 + dur + 0.02);
+}
+function ruisBron(c, t0, dur) {
+  const n = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, n, c.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+  const src = c.createBufferSource(); src.buffer = buf; src.start(t0); return src;
+}
+const GELUID = {
+  sirene(c, t) { for (let i = 0; i < 4; i++) { sToon(c, 'sawtooth', 700, t + i * 0.5, 0.25, 0.32, 1500); sToon(c, 'sawtooth', 1500, t + i * 0.5 + 0.25, 0.25, 0.32, 700); } },
+  bel(c, t) { for (let i = 0; i < 40; i++) sToon(c, 'square', i % 2 ? 2350 : 2650, t + i * 0.05, 0.045, 0.16); },
+  fluit(c, t) {
+    const stoot = (t0, d) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.value = 3050;
+      const fm = c.createOscillator(), fmg = c.createGain(); fm.frequency.value = 34; fmg.gain.value = 230; fm.connect(fmg); fmg.connect(o.frequency);
+      const am = c.createOscillator(), amg = c.createGain(), env = c.createGain();
+      am.frequency.value = 34; amg.gain.value = 0.14; am.connect(amg); amg.connect(env.gain); env.gain.value = 0.32;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(1, t0 + 0.025);
+      g.gain.setValueAtTime(1, t0 + d - 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+      o.connect(env); env.connect(g); g.connect(MASTER);
+      const src = ruisBron(c, t0, d), bp = c.createBiquadFilter(), ng = c.createGain();
+      bp.type = 'bandpass'; bp.frequency.value = 3000; bp.Q.value = 3; ng.gain.value = 0.5; src.connect(bp); bp.connect(ng); ng.connect(g);
+      [o, fm, am].forEach((x) => { x.start(t0); x.stop(t0 + d + 0.02); });
+    };
+    stoot(t, 0.28); stoot(t + 0.42, 0.28); stoot(t + 0.84, 1.1);
+  },
+  alarmklok(c, t) { for (let i = 0; i < 16; i++) sToon(c, 'square', i % 2 ? 660 : 990, t + i * 0.125, 0.11, 0.22); },
+  // W26: zacht seintje voor de betrapte (drie belletjes omhoog)
+  seintje(c, t) {
+    [[659, 0], [784, 0.18], [1047, 0.36]].forEach(([f, d]) => [[1, 0.34], [2, 0.06]].forEach(([m, v]) => {
+      const o = c.createOscillator(), g = c.createGain(); o.type = 'sine'; o.frequency.value = f * m;
+      g.gain.setValueAtTime(0, t + d); g.gain.linearRampToValueAtTime(v, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0008, t + d + 0.9);
+      o.connect(g); g.connect(MASTER); o.start(t + d); o.stop(t + d + 0.95);
+    }));
+  },
+  // W28: Je hebt me! = celdeur die dichtslaat
+  celdeur(c, t) {
+    const stuk = (t0, dur, type, freq, q, vol, aan) => {
+      const src = ruisBron(c, t0, dur), fl = c.createBiquadFilter(), g = c.createGain();
+      fl.type = type; fl.frequency.value = freq; fl.Q.value = q;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(vol, t0 + (aan || 0.004)); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(fl); fl.connect(g); g.connect(MASTER);
+    };
+    const schuif = ruisBron(c, t, 0.5), sf = c.createBiquadFilter(), sg = c.createGain();
+    sf.type = 'bandpass'; sf.frequency.setValueAtTime(500, t); sf.frequency.linearRampToValueAtTime(900, t + 0.45); sf.Q.value = 1.2;
+    sg.gain.setValueAtTime(0.0001, t); sg.gain.exponentialRampToValueAtTime(0.35, t + 0.35); sg.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    schuif.connect(sf); sf.connect(sg); sg.connect(MASTER);
+    const k = t + 0.45;
+    sToon(c, 'sine', 62, k, 0.35, 1.0, 34);
+    stuk(k, 0.3, 'lowpass', 320, 0.7, 1.8); stuk(k, 0.08, 'highpass', 1800, 0.7, 0.9);
+    [[380, 1.5], [920, 1.2], [1640, 0.9], [2750, 0.6]].forEach(([fr, d]) => stuk(k, d, 'bandpass', fr, 30, 1.6, 0.003));
+    stuk(k + 0.32, 0.05, 'highpass', 2600, 0.8, 0.9); stuk(k + 0.39, 0.04, 'highpass', 3200, 0.8, 0.6); stuk(k + 0.32, 0.5, 'bandpass', 1300, 20, 0.5, 0.003);
+  },
+  // W28: Mooi niet! = zielige toeter
+  toeter(c, t) {
+    [196, 185, 175, 165].forEach((f, i) => {
+      const lang = i === 3, d = lang ? 1.2 : 0.4, t0 = t + i * 0.46, fl = c.createBiquadFilter(), g = c.createGain();
+      fl.type = 'lowpass'; fl.Q.value = 2;
+      fl.frequency.setValueAtTime(350, t0); fl.frequency.linearRampToValueAtTime(950, t0 + 0.12); fl.frequency.linearRampToValueAtTime(lang ? 420 : 600, t0 + d);
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.07); g.gain.setValueAtTime(0.5, t0 + d * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d + 0.15);
+      fl.connect(g); g.connect(MASTER);
+      [[1, 'triangle', 1], [2, 'sine', 0.45], [3, 'sine', 0.18]].forEach(([m, type, v]) => {
+        const o = c.createOscillator(), og = c.createGain(); o.type = type; o.frequency.setValueAtTime(f * m, t0);
+        if (lang) { o.frequency.linearRampToValueAtTime(f * m * 0.94, t0 + d); const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 5.5; lg.gain.value = 5 * m; lfo.connect(lg); lg.connect(o.frequency); lfo.start(t0 + 0.3); lfo.stop(t0 + d + 0.15); }
+        og.gain.value = v; o.connect(og); og.connect(fl); o.start(t0); o.stop(t0 + d + 0.2);
+      });
+    });
+  },
+};
+function speel(naam) { const c = audio(); if (!c) return; try { GELUID[naam](c, c.currentTime + 0.05); } catch (e) { console.warn(e); } }
+// W25: vier zoemers van 2 s plus eigen opname; bij een betrapping op ieders telefoon
+const ZOEMERS = [['Sirene', (c) => GELUID.sirene(c, c.currentTime + 0.05)], ['Schoolbel', (c) => GELUID.bel(c, c.currentTime + 0.05)],
+  ['Scheidsfluit', (c) => GELUID.fluit(c, c.currentTime + 0.05)], ['Alarmklok', (c) => GELUID.alarmklok(c, c.currentTime + 0.05)]];
 // Eigen zoemer: zelf opgenomen (max 3 s), bewaard op deze telefoon. Stilte aan het begin wordt overgeslagen
 // en het volume gelijkgetrokken, zodat hij meteen en even hard klinkt als de andere zoemers.
 const EIGEN = ZOEMERS.length, OPNAME_MAX = 60000;  // geen echte grens; alleen een vangnet voor de opslag op de telefoon
-const zoemerNr = () => { const n = ls.get('zoemer', 0); return n === EIGEN && ls.get('zoemer.eigen') ? EIGEN : Math.min(ZOEMERS.length - 1, Math.max(0, n)); };
+{ const oud = ls.get('zoemer'); if (oud != null && ls.get('zoemer2') == null) ls.set('zoemer2', oud === 10 ? 4 : 0); }   // oude keuze: eigen blijft eigen, de rest wordt Sirene
+const zoemerNr = () => { const n = ls.get('zoemer2', 0); return n === EIGEN && ls.get('zoemer.eigen') ? EIGEN : Math.min(ZOEMERS.length - 1, Math.max(0, n)); };
 let EIGEN_BUF = null, REC = null;
 async function eigenBuffer(ctx) {
   const d = ls.get('zoemer.eigen'); if (!d) return null;
@@ -1314,8 +1533,9 @@ async function startOpname() {
     const blob = new Blob(delen, { type: mr.mimeType || type || 'audio/webm' });
     verwerkOpname(blob).then((url) => {
       if (!url) { toast('Geen geluid gehoord', 'Er is niks bewaard. Maak je geluid wat harder, dicht bij de microfoon.', 5000); render(); return; }
+      if (url === 'te_stil') { ls.set('zoemer2', 0); toast('Te zacht voor een zoemer', 'Je opname is niet bewaard; je zoemer is Sirene. Neem iets hards op, dicht bij de microfoon.', 6000); render(); zoemer(0); return; }
       try { localStorage.setItem('ta.zoemer.eigen', JSON.stringify(url)); } catch { toast('Opname te groot', 'Probeer een kortere opname.', 4000); render(); return; }
-      EIGEN_BUF = null; ls.set('zoemer', EIGEN); if (!geluidAan()) ls.set('geluid', 'aan');
+      EIGEN_BUF = null; ls.set('zoemer2', EIGEN); if (!geluidAan()) ls.set('geluid', 'aan');
       render(); zoemer(EIGEN);
     }).catch(() => { toast('Opname mislukt', 'Probeer het nog eens.', 4000); render(); });
   };
@@ -1343,10 +1563,20 @@ async function verwerkOpname(blob) {
     while (eerste < n && rms[eerste] < drempel) eerste++;
     while (laatste > eerste && rms[laatste] < drempel) laatste--;
     const van = Math.max(0, (eerste - 3) * ven), tot = Math.min(x.length, (laatste + 8) * ven);   // 60 ms aanloop, 160 ms uitloop
-    const uit = x.subarray(van, tot);
+    let uit = x.subarray(van, tot);
     if (uit.length < sr * 0.08) return null;
     let max = 0; for (let i = 0; i < uit.length; i++) max = Math.max(max, Math.abs(uit[i]));
-    const g = 0.9 / max, fade = Math.min(200, uit.length >> 2);
+    const g = 0.9 / max;
+    // D18: gemiddeld stiller dan −20 dB (na gelijktrekken) = vooral tikjes of geruis: dan Sirene
+    let som = 0; for (let i = 0; i < uit.length; i++) som += (uit[i] * g) ** 2;
+    if (Math.sqrt(som / uit.length) < 0.1) return 'te_stil';
+    // D18: korter dan 2 s? dan herhalen (met een korte pauze) tot hij 2 s duurt
+    if (uit.length < sr * 2) {
+      const stuk = Array.from(uit), pauze = new Array(Math.round(sr * 0.12)).fill(0), lang = [];
+      while (lang.length < sr * 2) lang.push(...stuk, ...pauze);
+      uit = Float32Array.from(lang.slice(0, Math.max(sr * 2, stuk.length)));
+    }
+    const fade = Math.min(200, uit.length >> 2);
     const dv = new DataView(new ArrayBuffer(44 + uit.length * 2)), w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
     w(0, 'RIFF'); dv.setUint32(4, 36 + uit.length * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
     dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); w(36, 'data'); dv.setUint32(40, uit.length * 2, true);
@@ -1362,7 +1592,7 @@ function zoemerKeuze() {
       ${eigen ? `<button class="zm zm-eigen ${zn === EIGEN ? 'aan' : ''}" role="radio" aria-checked="${zn === EIGEN}" data-a="zoemer-kies" data-i="${EIGEN}">${I.mic}Mijn eigen geluid</button>` : ''}</div>
     <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-tijd" data-opname="${REC.start}">0:00</span></button>`
       : `<button class="opn-knop" data-a="opname-start"><span class="opn-dot"></span><b>${eigen ? 'Opnieuw opnemen' : 'Zelf een zoemer opnemen'}</b></button>${eigen ? '<button class="opn-wis" data-a="opname-wis">Wissen</button>' : ''}`}
-      <small>Stilte aan het begin en eind halen we eraf. Je geluid blijft op deze telefoon.</small></div>`;
+      <small>Stilte aan het begin en eind gaat eraf; korter dan 2 seconden wordt herhaald. Je geluid blijft op deze telefoon.</small></div>`;
 }
 // Ontgrendel het geluid bij elke tik (iPhone/Chrome spelen pas na een aanraking)
 document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) { const c = audio(); if (c && zoemerNr() === EIGEN) eigenBuffer(c).catch(() => {}); } }, { capture: true, passive: true });
@@ -1377,11 +1607,7 @@ function feest(groot) {
     c.style.animationDuration = 2 + Math.random() * 2 + 's'; c.style.animationDelay = Math.random() * 0.6 + 's';
     box.appendChild(c);
   }
-  document.body.appendChild(box); setTimeout(() => box.remove(), 5000);
-  const ctx = audio();
-  if (ctx) try {
-    (groot ? [523.25, 659.25, 783.99, 1046.5] : [392, 523.25]).forEach((f, i) => toon(ctx, { type: 'triangle', f1: f, t: i * 0.12, duur: 0.6, piek: 0.5 }));
-  } catch {}
+  document.body.appendChild(box); setTimeout(() => box.remove(), 5000);   // D18: geen geluid
 }
 
 // ---------- acties ----------
@@ -1417,6 +1643,7 @@ const ACTIES = {
         p_context: f.context.filter((c) => c !== 'versiering' || f.thema === 'kerst'), p_punten: f.punten, p_soorten: f.soorten });
     } catch (e) { if (String(e.message).includes('pin_fout')) { ls.del('testpin'); S.view = 'home'; } throw e; }
     await zetProfiel(r.sessie_id);
+    if (f.context.includes('eten')) await rpc('zet_eetstijl', { p_sessie: r.sessie_id, p_eetstijl: f.eetstijl });
     if (!t.uitleg) ls.set('ceremonie.' + r.sessie_id + '.alle', true);
     if (t.begin === 'spel') { if (!S.form.geslacht) { S.form.geslacht = 'm'; S.form.avatar = 0; await zetProfiel(r.sessie_id); } await rpc('zet_gereed', { p_sessie: r.sessie_id }); await rpc('start_spel', { p_sessie: r.sessie_id }); }
     await betreed(r.sessie_id);
@@ -1424,6 +1651,7 @@ const ACTIES = {
   soort: (el) => { const c = S.form.soorten, v = el.dataset.val; if (c.includes(v) && c.length === 1) return; S.form.soorten = c.includes(v) ? c.filter((x) => x !== v) : [...c, v]; },
   ctx: (el) => { const c = S.form.context, v = el.dataset.val; S.form.context = c.includes(v) ? c.filter((x) => x !== v) : [...c, v]; },
   punten: () => { S.form.punten = !S.form.punten; },
+  eetstijl: (el) => { S.form.eetstijl = el.dataset.val; },
   installeer: async () => { const p = S.installPrompt; S.installPrompt = null; p?.prompt(); },
   maak: () => doe(async () => {
     const f = S.form;
@@ -1431,6 +1659,7 @@ const ACTIES = {
     ls.set('naam', f.hostNaam.trim()); ls.set('profiel', { geslacht: f.geslacht, avatar: f.avatar ?? 0 });
     const r = await rpc('maak_sessie', { p_naam: f.naam || null, p_host_naam: f.hostNaam, p_thema: f.thema, p_moeilijkheid: f.moeilijkheid, p_context: f.context.filter((c) => c !== 'versiering' || f.thema === 'kerst'), p_punten: f.punten, p_soorten: f.soorten });
     await zetProfiel(r.sessie_id);
+    if (f.context.includes('eten')) await rpc('zet_eetstijl', { p_sessie: r.sessie_id, p_eetstijl: f.eetstijl });
     await betreed(r.sessie_id);
   }),
   join: () => joinMet(null),
@@ -1440,7 +1669,8 @@ const ACTIES = {
   scan: () => startScan(),
   stopscan: () => stopScan(),
   'uitleg-volgende': () => { S.uitlegStap++; window.scrollTo(0, 0); },
-  'uitleg-klaar': () => { S.uitlegStap = 5; S.envelop = 'dicht'; window.scrollTo(0, 0); },
+  'uitleg-klaar': () => { S.uitlegStap = 5; S.envelop = 'dicht'; window.scrollTo(0, 0); uitlegGereed(); },
+  'host-start-nu': () => doe(() => rpc('host_start_nu', { p_sessie: S.sid })),
   zegel: () => { if (S.envelop !== 'dicht' || S.envAnim) return; openEnvelop(); },
   'naar-missie': () => { ls.set(ceremonieKey(), true); },
   start: () => doe(() => rpc('start_spel', { p_sessie: S.sid })),
@@ -1463,9 +1693,9 @@ const ACTIES = {
   profiel: () => { S.sheet = null; S.terug = S.view; S.view = 'profiel'; },
   joker: () => { S.sheet = { type: 'joker' }; },
   'joker-ok': () => doe(async () => { await rpc('gebruik_joker', { p_sessie: S.sid }); S.sheet = null; await laadMissie(); toast('Nieuwe opdracht', 'Houd je dossier vast om hem te lezen.', 3500); }),
-  betrap: (el) => { zoemer(); return ACTIES.betrap2(el); },
-  betrap2: (el) => doe(async () => { const r = await rpc('beschuldig', { p_sessie: S.sid, p_beschuldigde: el.dataset.id }); tril(TRIL.tik); await laadNu(); S.sheet = { type: 'open-besch', id: r.beschuldiging_id }; }),
-  meedoen: (el) => doe(async () => { await rpc('meedoen', { p_beschuldiging: el.dataset.id }); await laadNu(); S.sheet = { type: 'open-besch', id: el.dataset.id }; }),
+  betrap: (el) => { if (betrapDicht()) return; audio(); return ACTIES.betrap2(el); },
+  betrap2: (el) => doe(async () => { await rpc('beschuldig', { p_sessie: S.sid, p_beschuldigde: el.dataset.id }); tril(TRIL.tik); S.sheet = null; await laadNu(); }),
+  meedoen: (el) => doe(async () => { await rpc('meedoen', { p_beschuldiging: el.dataset.id }); tril(TRIL.tik); await laadNu(); }),
   'open-besch': (el) => { S.sheet = { type: 'open-besch', id: el.dataset.id }; },
   kies: (el) => { S.bevestig = { id: el.dataset.id, val: el.dataset.val }; },
   'kies-terug': () => { S.bevestig = null; },
@@ -1483,8 +1713,12 @@ const ACTIES = {
   verlaat: () => { S.sheet = { type: 'verlaat' }; },
   'verlaat-ok': () => doe(async () => { await rpc('verlaat_sessie', { p_sessie: S.sid }); S.sheet = null; verlaat(); }),
   'beeindig-ok': () => doe(async () => { await rpc('beeindig_spel', { p_sessie: S.sid }); S.sheet = null; }),
-  'toch-raak': (el) => doe(async () => { await rpc('host_toch_raak', { p_beschuldiging: el.dataset.id, p_raak: el.dataset.val === 'ja' }); if (el.dataset.val === 'ja') { bonk(); tril(TRIL.tik); } await laadNu(); }),
-  'onthul-volgende': () => doe(() => rpc('onthul_stap', { p_sessie: S.sid, p_vooruit: true })),
+  'toch-raak': (el) => doe(async () => { await rpc('host_toch_raak', { p_beschuldiging: el.dataset.id, p_raak: el.dataset.val === 'ja' }); if (el.dataset.val === 'ja') tril(TRIL.tik); await laadNu(); }),
+  'onthul-volgende': () => {
+    const h = huidig();
+    if (h.stap === 'missie' && !h.rij && h.k > 1 && !S.bezig) { S.sessie.onthul_opdracht = (S.sessie.onthul_opdracht || 0) + 1; render(); }   // W29: meteen tonen
+    return doe(() => rpc('onthul_stap', { p_sessie: S.sid, p_vooruit: true }));
+  },
   'onthul-vorige': () => doe(() => rpc('onthul_stap', { p_sessie: S.sid, p_vooruit: false })),
   'nieuwe-ronde': () => doe(() => rpc('nieuwe_ronde', { p_sessie: S.sid })),
   afsluiten: () => verlaat(),
@@ -1501,8 +1735,8 @@ const ACTIES = {
   'opstart-terug': () => doe(async () => { S.opstart = 0; await rpc('zet_gereed', { p_sessie: S.sid, p_gereed: false }); await laadAlles(); }),
   'opname-start': () => startOpname(),
   'opname-stop': () => stopOpname(),
-  'opname-wis': () => { ls.del('zoemer.eigen'); EIGEN_BUF = null; if (ls.get('zoemer', 0) === EIGEN) ls.set('zoemer', 0); },
-  'zoemer-kies': (el) => { ls.set('zoemer', Number(el.dataset.i)); zoemer(Number(el.dataset.i)); },
+  'opname-wis': () => { ls.del('zoemer.eigen'); EIGEN_BUF = null; if (ls.get('zoemer2', 0) === EIGEN) ls.set('zoemer2', 0); },
+  'zoemer-kies': (el) => { ls.set('zoemer2', Number(el.dataset.i)); zoemer(Number(el.dataset.i)); },
   'meldingen-wissel': () => { if (meldingenAan()) { ls.set('meldingen.uit', true); pushAfmelden(); } else { ls.del('meldingen.uit'); return pushAan().then(render); } },
   'app-sluiten': () => { S.sheet = null; try { window.close(); } catch {} setTimeout(() => { S.gesloten = true; render(); }, 250); },
   'app-terug': () => { S.gesloten = false; },  scorebord: () => doe(() => rpc('naar_scorebord', { p_sessie: S.sid })),
@@ -1609,6 +1843,11 @@ function toonMissie(aan) {
   S.vasthouden = aan;
   document.querySelectorAll(VASTHOUD).forEach((k) => k.classList.toggle('toon', aan));
   document.querySelectorAll('#missiekaart, .accused .acc-dossier').forEach((k) => k.classList.toggle('toon', aan));
+  const vel = document.getElementById('vel'), strook = document.getElementById('leesstrook');
+  if (aan && vel && strook) {
+    vel.classList.remove('klein'); vel.style.maxHeight = Math.max(160, strook.getBoundingClientRect().top - 12) + 'px';
+    if (vel.scrollHeight > vel.clientHeight + 1) vel.classList.add('klein');
+  }
   document.getElementById('missiewrap')?.classList.toggle('toon-dim', aan);
   if (!aan && S.renderWacht) { S.renderWacht = false; render(); }
 }
