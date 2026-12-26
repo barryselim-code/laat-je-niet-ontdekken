@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v32';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v33';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -154,6 +154,7 @@ const FOUTEN = {
   laatste10: 'In de laatste 10 minuten kun je niet meer wisselen.',
   niet_meer: 'Dat kan niet meer.',
   ongeldige_reden: 'Kies een reden.',
+  ongeldige_keuze: 'Kies Rustig, Gewoon of Gedurfd.',
 };
 function foutTekst(e) {
   const m = String(e?.message || e || '');
@@ -230,7 +231,7 @@ function render() {
   document.body.className = /class="screen licht/.test(html.slice(0, 80)) ? 'licht-bg' : /class="feest/.test(html.slice(0, 80)) ? 'feest-bg' : '';
   const test = S.view === 'sessie' && testEigenaar();
   document.body.classList.toggle('testmodus', test);
-  $app.innerHTML = (test ? vTestbalk() : '') + html + vOverlay() + vBetrapScherm() + vUitslag() + vSheet() + vToasts();
+  $app.innerHTML = (test ? vTestbalk() : '') + html + vKiezen() + vOverlay() + vBetrapScherm() + vUitslag() + vSheet() + vToasts();
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(...sel); } catch {} } }
   if (S.view === 'sessie' && S.sessie?.status === 'lobby') tekenQR();
   if (typeof histSync === 'function') histSync();
@@ -367,8 +368,8 @@ const betrapTabel = (rijen = BETRAPPUNTEN) => `<div class="ptabel">${rijen.map((
 
 function vSpeluitleg() {
   const stappen = [
-    ['Je krijgt een opdracht.', 'Iets kleins wat je aan tafel moet doen of zeggen, zonder dat het opvalt. Houd de strook onder je dossier vast om hem te lezen. Laat je los, dan gaat het dossier weer dicht.'],
-    ['Gelukt? Geflikt!', 'Druk op Geflikt! en tik aan wie het zagen gebeuren. Je krijgt meteen een nieuwe opdracht. Hoe sneller je er een flikt, hoe meer hij oplevert.'],
+    ['Je kiest een opdracht.', 'Eerst kies je Rustig, Gewoon of Gedurfd. Dan krijg je je opdracht: iets kleins wat je aan tafel moet doen of zeggen, zonder dat het opvalt. Houd de strook onder je dossier vast om hem te lezen. Laat je los, dan gaat het dossier weer dicht.'],
+    ['Gelukt? Geflikt!', 'Druk op Geflikt! en tik aan wie het zagen gebeuren. Je kiest meteen een nieuwe opdracht. Hoe sneller je er een flikt, hoe meer hij oplevert.'],
     ['Zie je iemand bezig?', 'Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet. Het spel ligt dan stil: bij iedereen gaat de zoemer en opent een groot scherm. Zag jij het ook? Druk op Ik zag het ook! Pas na de uitslag kan er weer iemand betrapt worden.'],
     ['Betrapt? Eerlijk zijn.', 'Wie betrapt wordt, kiest zelf: Je hebt me! of Mooi niet!. Had de ander gelijk, dan kost het je 5 punten. Na een minuut krijg je een nieuwe opdracht en speel je gewoon verder.'],
     ['Na 45 minuten: de onthulling.', 'Alle dossiers gaan open. Iedereen ziet alle opdrachten, wie wie betrapte en elke keer dat iemand Mooi niet! zei. Wie loog, wordt alsnog gepakt.'],
@@ -382,6 +383,10 @@ function vSpeluitleg() {
         <span>Daar zijn twee wegen naartoe: stiekem je geheime opdrachten uitvoeren, en de anderen betrappen als zij met die van hen bezig zijn. Je kunt dus ook winnen als je zelf niet zo snel bent, zolang je goed oplet.</span></div>
       <h2>Zo gaat een avond</h2>
       <ol class="stappen">${stappen.map(([k, t], i) => `<li><span class="nr">${i + 1}</span><span><b>${k}</b> ${t}</span></li>`).join('')}</ol>
+      <h2>Rustig, Gewoon of Gedurfd</h2>
+      <p>Voor elke nieuwe opdracht kies je zelf hoe spannend hij mag zijn. Ook als je wisselt.</p>
+      <div class="verboden niveaus">${NIVEAUS.map(([, t, u]) => `<div><b>${t}</b><span>${u}</span></div>`).join('')}</div>
+      <p>Ze zijn alle drie evenveel punten waard, en niemand ziet wat je koos. Je opdrachtklok begint pas als je kiest, maar de 45 minuten lopen door. Is een niveau op, dan krijg je een opdracht die er het dichtst bij zit.</p>
       <h2>Wanneer ben je echt betrapt?</h2>
       <p>Als iemand de kern van je opdracht raadt. Het hoeft niet woord voor woord te kloppen.</p>
       <p>Net op Geflikt! gedrukt? Dan is die opdracht meteen veilig. Roept iemand daarna Betrapt!, dan gaat het om je nieuwe opdracht. Bedoelen ze de vorige, kies dan Mooi niet!</p>
@@ -391,9 +396,9 @@ function vSpeluitleg() {
       <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. De eerste wissel is gratis, daarna kost elke wissel 1 punt. Krijg je een nieuwe opdracht na Geflikt!, na betrapt of na Kan niet? Dan is je eerste wissel weer gratis. Een opdracht die je door wisselen kreeg, telt niet als nieuw. Bij de onthulling ziet iedereen ook welke opdrachten je hebt gewisseld.</p>
       <p>Loopt er net een betrapping tegen jou? Dan kun je niet wisselen. Eerst kiezen: Je hebt me! of Mooi niet!.</p>
       <h2>De laatste 10 minuten</h2>
-      <p>Zie je de timer rood worden? Dan zijn de laatste 10 minuten begonnen. Er komen geen nieuwe opdrachten meer bij en wisselen kan niet meer. Een opdracht die aan het eind nog openstaat kost 3 punten. Flik hem dus nog snel, of druk op Kan niet als hij echt niet lukt. Betrappen kan tot de laatste seconde.</p>
+      <p>Zie je de timer rood worden? Dan zijn de laatste 10 minuten begonnen. Er komen geen nieuwe opdrachten meer bij, ook niet als je nog moest kiezen, en wisselen kan niet meer. Een opdracht die aan het eind nog openstaat kost 3 punten. Flik hem dus nog snel, of druk op Kan niet als hij echt niet lukt. Betrappen kan tot de laatste seconde.</p>
       <h2>Punten</h2>
-      <p>Elke opdracht is evenveel waard. Wat telt is hoe snel je hem flikt, gerekend vanaf het moment dat je hem kreeg.</p>
+      <p>Elke opdracht is evenveel waard, ook een Gedurfde. Wat telt is hoe snel je hem flikt, gerekend vanaf het moment dat je hem kreeg.</p>
       ${staffelHtml()}
       ${betrapTabel(ALLEPUNTEN)}
       <p>Tijdens een betrapping staat ieders opdrachtklok stil. Een lange discussie kost je dus geen punten. De 45 minuten van het spel lopen wel door.</p>
@@ -415,7 +420,7 @@ function vSessie() {
       if (!ik()?.uitleg_klaar) uitlegGereed();
       return vUitlegWacht();
     }
-    if (!heeftCeremonie()) return vEnvelop();
+    if (!heeftCeremonie() && !(S.missie?.status === 'klaar' && !S.missie.heeft_missie)) return vEnvelop();
     return vSpel();
   }
   if (s.status === 'onthulling') return isHost() ? vOnthullingHost() : vOnthullingSpeler();
@@ -589,7 +594,7 @@ function vUitleg() {
   if (i === 0) {
     inhoud = `${kicker}${h1('Zo speel je Betrapt!')}
       <p class="uitleg-p"><b>Het doel:</b> na 45 minuten de meeste punten hebben. Je krijgt geheime opdrachten die je stiekem aan tafel uitvoert, en ondertussen probeer je de anderen te betrappen. Zij zijn namelijk ook bezig.</p>
-      <div class="uitleg-kaarten">${kaart(I.map, 'Stiekem je opdracht doen', 'Lukt het zonder dat iemand iets doorheeft? Dan krijg je punten, en meteen een nieuwe opdracht.')}
+      <div class="uitleg-kaarten">${kaart(I.map, 'Stiekem je opdracht doen', 'Lukt het zonder dat iemand iets doorheeft? Dan krijg je punten, en meteen een nieuwe opdracht. Je kiest steeds zelf: Rustig, Gewoon of Gedurfd.')}
         ${kaart(I.oog, 'De anderen betrappen', 'Zie je iemand iets vreemds doen? Dan roep je Betrapt! en druk je op de knop. Ook zo win je punten.')}
         ${kaart(I.klok, '45 minuten', 'In de laatste 10 komen er geen nieuwe opdrachten meer bij. Daarna gaan alle dossiers open. Degene met de meeste punten wint.')}</div>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: je opdracht</button>`;
@@ -600,7 +605,7 @@ function vUitleg() {
         <div class="knopjes"><span style="background:var(--goud);color:var(--op-goud)">Geflikt!<span class="nr">2</span></span></div>
         <div class="knopjes drie-k"><span>Kan niet<span class="nr">3</span></span><span>Andere opdracht<small>nu gratis</small><span class="nr">4</span></span></div></div>
       <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Lezen.</b> Houd de strook onder je dossier vast. Je opdracht staat erboven, zolang je vasthoudt.</span></li>
-        <li><span class="nr">2</span><span><b>Gelukt?</b> Druk op Geflikt! en tik aan wie erbij waren. Je krijgt meteen een nieuwe.</span></li>
+        <li><span class="nr">2</span><span><b>Gelukt?</b> Druk op Geflikt! en tik aan wie erbij waren. Je kiest meteen een nieuwe: Rustig, Gewoon of Gedurfd.</span></li>
         <li><span class="nr">3</span><span><b>Lukt echt niet?</b> Druk op Kan niet en kies waarom. Dat kost niks.</span></li>
         <li><span class="nr">4</span><span><b>Geen zin in deze?</b> Wissel hem. De eerste keer is gratis, daarna kost het 1 punt. Na Geflikt!, betrapt of Kan niet wissel je weer 1 keer gratis.</span></li></ol>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: betrappen</button>`;
@@ -618,7 +623,7 @@ function vUitleg() {
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: punten</button>`;
   } else if (i === 3) {
     inhoud = `${kicker}${h1('Zo verdien je punten')}
-      <b class="uitleg-sub">Je opdracht geflikt</b><span class="uitleg-p klein" style="margin:2px 0 0">Elke opdracht is evenveel waard: hoe sneller, hoe meer. De klok loopt vanaf het moment dat je hem kreeg.</span>
+      <b class="uitleg-sub">Je opdracht geflikt</b><span class="uitleg-p klein" style="margin:2px 0 0">Elke opdracht is evenveel waard: hoe sneller, hoe meer. Rustig, Gewoon of Gedurfd maakt niet uit. De klok loopt vanaf het moment dat je hem kreeg.</span>
       ${staffelHtml()}
       <b class="uitleg-sub">Betrappen en betrapt worden</b>
       ${betrapTabel()}
@@ -691,6 +696,7 @@ function vEnvelop() {
 function geluidVerberg() { if (document.getElementById('geluid-verberg')?.checked) ls.set('geluid.verberg', true); }
 const ENV_KNOP = '<button class="btn goud" data-a="naar-missie">Begrepen, aan de slag</button>';
 function envTekst(donker) {
+  if (S.missie?.kiezen) return '<span class="k">Nog één keuze</span><h1>Je dossier ligt klaar</h1><p>Kies eerst hoe spannend je opdracht mag zijn.</p>';
   return `<span class="k">${donker ? `${esc(S.sessie.naam)} · ${esc(S.sessie.code)}` : 'De opdrachten zijn uitgedeeld'}</span>
       <h1>${donker ? 'Alleen voor jouw ogen' : 'Je dossier is binnen'}</h1>
       <p>${donker ? 'Het papier is beslagen. Kijk erdoorheen zolang je je vinger erop houdt.' : 'Iedereen aan tafel krijgt er nu een. Niet bij je buren kijken!'}</p>`;
@@ -722,6 +728,7 @@ function vSpelkop() {
   const meldingenUit = pushKan() && pushStatus() !== 'granted';
   const totaal = m?.totaal ?? 0;
   const rechts = m?.status === 'wacht' ? `<span class="pv"><span>Deze telt niet</span><b class="rood">−5</b></span>`
+    : m?.kiezen ? `<span class="pv"><span>Opdracht</span><b class="klein">nog kiezen</b></span>`
     : m?.status === 'klaar' ? `<span class="pv"><span>Opdracht</span><b class="klein">klaar</b></span>`
     : `<span class="pv"><span>Nu geflikt</span><b class="goud">+<span data-waard>${punten8(missieSec())}</span></b></span>`;
   return `<div class="spelkop2">
@@ -743,6 +750,8 @@ function vSpel() {
 function vMissieTab() {
   const m = S.missie, me = ik();
   if (!m) return `<div class="missie-wrap"><div class="center-msg"><div class="spinner"></div></div></div>`;
+  if (m.kiezen) return `<div class="missie-wrap" id="missiewrap"><div class="center-msg"><h2>Kies je opdracht</h2><p>Rustig, Gewoon of Gedurfd.</p></div>${vBetrapGrid()}</div>`;
+  if (!m.heeft_missie && m.status === 'klaar') return `<div class="missie-wrap" id="missiewrap"><div class="klaar-blok"><b>Geen nieuwe opdracht meer</b><span>In de laatste 10 minuten komen er geen nieuwe meer bij. Betrappen kan nog tot het eind.</span></div><div style="flex-grow:1"></div>${vBetrapGrid()}</div>`;
   if (!m.heeft_missie) return `<div class="missie-wrap"><div class="center-msg"><h2>Nog geen opdracht</h2><p>${esc(S.fout || 'Even geduld…')}</p></div></div>`;
   const kop = (regel) => `<div class="ds-tab">DOSSIER ${dossierNr(me?.id, Math.floor(new Date(m.toegewezen_op).getTime() / 60000))}</div>
     <div class="ds2-map">${CLIP.replace('class="ds-clip"', 'class="ds-clip ds2-clip"')}<div class="ds2-dicht"><div class="ds-regels"><span>AGENT: ${esc((me?.naam || '').toUpperCase())}</span><span>${regel}</span></div>`;
@@ -1119,6 +1128,28 @@ function vScorebord() {
     </div></main>`;
 }
 
+// ----- Rustig, Gewoon of Gedurfd -----
+const NIVEAUS = [['rustig', 'Rustig', 'Een gewone vraag, opmerking of klein gebaar.'], ['gewoon', 'Gewoon', 'Iets opvallends doen of zeggen, met een beetje lef.'], ['gedurfd', 'Gedurfd', 'Een rol spelen, zingen of een brutale streek uithalen.']];
+const niveauRijen = (actie) => `<div class="kn-lijst">${NIVEAUS.map(([v, t, u]) => `<button class="kn-rij" data-a="${actie}" data-val="${v}"><span class="kn-t"><b>${t}</b><small>${u}</small></span><span class="kn-pijl">›</span></button>`).join('')}</div>`;
+// Verschijnt zolang de server zegt dat deze speler nog moet kiezen, dus ook na herladen. Weg te tikken is hij niet.
+// Een sheet die al openstond gaat voor; een betrapping (hoger in beeld) komt eroverheen.
+function vKiezen() {
+  if (S.view !== 'sessie' || S.sessie?.status !== 'spel' || !S.sessie.gestart_op || !S.missie?.kiezen || S.sheet) { vKiezen.open = false; return ''; }
+  const nieuw = !vKiezen.open; vKiezen.open = true;
+  return `<div class="scrim ${nieuw ? 'anim' : ''}"><div class="sheet kiezen" role="dialog" aria-modal="true" aria-label="Kies je opdracht">
+    <h2>${S.missie.laatste ? 'Je volgende opdracht' : 'Je eerste opdracht'}</h2>
+    <p>Wat voor opdracht wil je?${S.sessie.punten_aan ? ' Ze zijn alle drie evenveel punten waard.' : ''} Je klok begint pas als je kiest.</p>
+    ${niveauRijen('kies-durf')}
+    ${S.fout ? `<p class="error" role="alert">${esc(S.fout)}</p>` : ''}</div></div>`;
+}
+// Na een keuze: vertel het als het gekozen niveau op was
+function meldNieuw(r) {
+  const naamVan = (v) => NIVEAUS.find((n) => n[0] === v)?.[1];
+  if (S.missie?.status !== 'actief') return toast('Geen nieuwe opdracht meer', 'Betrappen kan nog tot het eind.', 3500);
+  if (r?.durf && r.gevraagd && r.durf !== r.gevraagd) return toast(`${naamVan(r.gevraagd)} is op`, `Je kreeg er een van ${naamVan(r.durf)}.`, 5000);
+  if (heeftCeremonie()) toast('Nieuwe opdracht', 'Houd je dossier vast om hem te lezen.', 3500);
+}
+
 // ----- sheets en toasts -----
 function vSheet() {
   const sh = S.sheet;
@@ -1126,7 +1157,7 @@ function vSheet() {
   let inner = '';
   if (sh.type === 'voltooid') {
     const me = ik(), n = sh.getuigen.length, pt = punten8(missieSec());
-    inner = `<h2 style="color:var(--goud)">Geflikt?</h2><b style="font-size:17px">Wie zagen het gebeuren?</b><p>Tik iedereen aan die erbij was. Bij de onthulling staan zij als getuigen bij je opdracht. Dit levert nu ${pt} punten op. ${laatste10() ? 'Het zijn de laatste 10 minuten: dit is je laatste opdracht.' : 'Daarna zit er meteen een nieuwe opdracht in je dossier.'}</p>
+    inner = `<h2 style="color:var(--goud)">Geflikt?</h2><b style="font-size:17px">Wie zagen het gebeuren?</b><p>Tik iedereen aan die erbij was. Bij de onthulling staan zij als getuigen bij je opdracht. Dit levert nu ${pt} punten op. ${laatste10() ? 'Het zijn de laatste 10 minuten: dit is je laatste opdracht.' : S.missie?.niveaus ? 'Daarna kies je meteen een nieuwe opdracht.' : 'Daarna zit er meteen een nieuwe opdracht in je dossier.'}</p>
       <div class="picks3">${actief().filter((p) => p.id !== me?.id).map((p) => `<button class="pick" data-a="getuige" data-id="${p.id}" aria-pressed="${sh.getuigen.includes(p.id)}">${sh.getuigen.includes(p.id) ? I.vink : ''}${esc(p.naam)}</button>`).join('')}</div>
       <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Terug</button><button class="btn goud" data-a="voltooid-ok">Ja, geflikt${n ? ` (${n} ${n === 1 ? 'getuige' : 'getuigen'})` : ''}</button></div>`;
   } else if (sh.type === 'joker') {
@@ -1134,7 +1165,8 @@ function vSheet() {
     inner = `<div class="jk-kop"><h2>Andere opdracht?</h2><span class="prijs-stempel ${gratis ? 'gratis' : 'kost'}">${gratis ? 'GRATIS' : '−1'}</span></div>
       <p>${gratis ? 'Deze wissel is gratis. Wil je daarna nog een andere, dan kost dat 1 punt per keer.' : 'Je hebt al gratis gewisseld, dus deze kost 1 punt. Na Geflikt!, betrapt of Kan niet wissel je weer 1 keer gratis.'}</p>
       <p class="klein-grijs">Je huidige opdracht verdwijnt en kan daarna niet meer betrapt worden. Je klok begint opnieuw. In de laatste 10 minuten kan dit niet meer.</p>
-      <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Houden</button><button class="btn goud" data-a="joker-ok">${gratis ? 'Ja, wissel gratis' : 'Ja, voor 1 punt'}</button></div>`;
+      ${S.missie?.niveaus ? `<b>${gratis ? 'Wissel gratis voor:' : 'Wissel voor 1 punt voor:'}</b>${niveauRijen('joker-ok')}<button class="btn klein" data-a="sheet-dicht">Toch houden</button>`
+        : `<div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Houden</button><button class="btn goud" data-a="joker-ok">${gratis ? 'Ja, wissel gratis' : 'Ja, voor 1 punt'}</button></div>`}`;
   } else if (sh.type === 'kan-niet') {
     const l10 = laatste10();
     const rij = (r, ico, t, u) => `<button class="kn-rij" data-a="kan-niet-ok" data-val="${r}"><span class="kn-ico">${ico}</span><span class="kn-t"><b>${t}</b><small>${u}</small></span><span class="kn-pijl">›</span></button>`;
@@ -1327,7 +1359,7 @@ async function laadMissie() {
     const was = S.missie?.status, m = await rpc('mijn_missie', { p_sessie: S.sid });
     S.missie = m; S.missieOp = nu();
     // D15: na de minuut wachten een melding in de app
-    if (was === 'wacht' && m?.status === 'actief') { S.nieuwMelding = Date.now(); tril(TRIL.melding); }
+    if (was === 'wacht' && m?.status === 'actief') { S.nieuwMelding = m.kiezen ? false : Date.now(); tril(TRIL.melding); }
   } catch (e) { S.fout = foutTekst(e); }
 }
 
@@ -1702,11 +1734,16 @@ const ACTIES = {
   'voltooid-ok': () => doe(async () => {
     await rpc('markeer_voltooid', { p_sessie: S.sid, p_getuigen: S.sheet.getuigen }); S.sheet = null; await laadMissie();
     // D8: discreet: alleen een klein grijs briefje
-    S.briefje = { punten: S.missie?.laatste?.punten ?? 0, nieuw: S.missie?.status === 'actief', tot: nu() + 8000 };
+    S.briefje = { punten: S.missie?.laatste?.punten ?? 0, nieuw: !!S.missie?.heeft_missie && S.missie.status === 'actief', tot: nu() + 8000 };
+  }),
+  'kies-durf': (el) => doe(async () => {
+    const r = await rpc('kies_durf', { p_sessie: S.sid, p_durf: el.dataset.val }); await laadMissie();
+    if (S.briefje) S.briefje = { ...S.briefje, nieuw: S.missie?.status === 'actief', tot: nu() + 8000 };
+    meldNieuw(r);
   }),
   'kan-niet': () => { S.sheet = { type: 'kan-niet' }; },
   'kan-niet-ok': (el) => doe(async () => { await rpc('kan_niet', { p_sessie: S.sid, p_reden: el.dataset.val }); S.sheet = null; await laadMissie();
-    toast(S.missie?.status === 'actief' ? 'Nieuwe opdracht' : 'Dit was je laatste opdracht', S.missie?.status === 'actief' ? 'Houd je dossier vast om hem te lezen.' : 'Betrappen kan nog tot het eind.', 3500); }),
+    if (!S.missie?.kiezen) toast(S.missie?.status === 'actief' ? 'Nieuwe opdracht' : 'Dit was je laatste opdracht', S.missie?.status === 'actief' ? 'Houd je dossier vast om hem te lezen.' : 'Betrappen kan nog tot het eind.', 3500); }),
   'kan-niet-oordeel': (el) => doe(async () => { await rpc('host_kan_niet', { p_opdracht: el.dataset.id, p_onterecht: el.dataset.val === 'onterecht' }); await laadNu(); }),
   'onthul-naar': (el) => doe(() => rpc('onthul_naar', { p_sessie: S.sid, p_opdracht: Number(el.dataset.i) })),
   'nieuw-oke': () => { S.nieuwMelding = false; },
@@ -1714,7 +1751,7 @@ const ACTIES = {
   'profiel-klaar': () => { ls.set('profiel.gezien', true); START.profiel = true; if (S.view === 'profiel') { S.view = S.terug || 'home'; zetBeperkingen(S.sid); } },
   profiel: () => { S.sheet = null; S.terug = S.view; S.view = 'profiel'; },
   joker: () => { S.sheet = { type: 'joker' }; },
-  'joker-ok': () => doe(async () => { await rpc('gebruik_joker', { p_sessie: S.sid }); S.sheet = null; await laadMissie(); toast('Nieuwe opdracht', 'Houd je dossier vast om hem te lezen.', 3500); }),
+  'joker-ok': (el) => doe(async () => { const r = await rpc('wissel_opdracht', { p_sessie: S.sid, p_durf: el.dataset.val || null }); S.sheet = null; await laadMissie(); meldNieuw(r); }),
   betrap: (el) => { if (betrapDicht()) return; audio(); return ACTIES.betrap2(el); },
   betrap2: (el) => doe(async () => { await rpc('beschuldig', { p_sessie: S.sid, p_beschuldigde: el.dataset.id }); tril(TRIL.tik); S.sheet = null; await laadNu(); }),
   meedoen: (el) => doe(async () => { await rpc('meedoen', { p_beschuldiging: el.dataset.id }); tril(TRIL.tik); await laadNu(); }),

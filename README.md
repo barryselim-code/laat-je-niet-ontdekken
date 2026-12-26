@@ -59,6 +59,8 @@ export PGHOST=localhost PGUSER=postgres
 node tests/avond.js                          # hele avond met vier telefoons in een browser
 ```
 
+Elke missie heeft een niveau in `durf` (`rustig`, `gewoon` of `gedurfd`; zonder label telt hij als `gewoon`). De speler kiest het niveau vóór elke nieuwe opdracht. Zolang geen enkele missie een ander niveau dan `gewoon` heeft, slaat de app die keuze over.
+
 De tests gebruiken nepopdrachten en tonen nooit teksten uit `missies.json`. Wat ze niet dekken: echte telefoons, iPhone en meldingen op een vergrendeld scherm.
 
 ## Opnieuw installeren
