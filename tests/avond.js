@@ -12,7 +12,7 @@ const stap = (t) => console.log('✓ ' + t);
 async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.error.message); return r.uit; }
 
 (async () => {
-  const missies = Array.from({ length: 60 }, (_, i) => ({ id: `nep-${i}`, tekst: `NEPMISSIE ${i} met {doelwit}`, uitleg: 'nep', categorie: ['gesprek', 'tafel', 'beïnvloeden'][i % 3], familie: `f${i}`, moeilijkheid: 2 }));
+  const missies = Array.from({ length: 60 }, (_, i) => ({ id: `nep-${i}`, tekst: `NEPMISSIE ${i} met {doelwit}`, uitleg: 'nep', categorie: ['gesprek', 'tafel', 'beïnvloeden'][i % 3], familie: `f${i}`, moeilijkheid: 2, durf: ['rustig', 'gewoon', 'gedurfd'][Math.floor(i / 3) % 3] }));
   await sql(`select public.beheer_import((select waarde from geheim.config where sleutel = 'beheer_token'), '${JSON.stringify(missies)}', null, true)`);
   const { server, url } = await start();
   const browser = await chromium.launch();
@@ -60,6 +60,8 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
     await tik(p, 'naar-missie');
     await p.locator('#leesstrook').waitFor();
   }
+  const kies = async (p, v) => { await tik(p, 'kies-durf', `[data-val="${v}"]`); await p.locator('.kiezen').waitFor({ state: 'detached' }); };
+  const niveau = (naam) => sql(`select mi.durf from toewijzingen t join geheim.missies mi on mi.id = t.missie_id join spelers x on x.id = t.speler_id where x.naam = '${naam}' and x.sessie_id = (select id from sessies where code = '${code}')`);
   const punten = async (p) => Number((await p.locator('.sk-punten .pv b').first().textContent()).replace('−', '-'));
   const wachtPunten = (p, n) => p.waitForFunction((w) => document.querySelector('.sk-punten .pv b')?.textContent.replace('−', '-') === String(w), n);
 
@@ -93,8 +95,14 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await zie(H, 'Even wachten op de rest');
   await foto(H, 'wachten');
   await Promise.all([A, B, C].map(uitleg));
+  await zie(A, 'Je eerste opdracht'); await foto(A, 'kiezen-start');
+  await A.reload(); await zie(A, 'Je eerste opdracht');   // de keuze blijft staan
+  await A.mouse.click(195, 120); await zie(A, 'Je eerste opdracht');   // naast de pop-up tikken sluit hem niet
+  await kies(A, 'rustig');
+  await Promise.all([[H, 'gewoon'], [B, 'gedurfd'], [C, 'gewoon']].map(([p, v]) => kies(p, v)));
+  assert.equal(await niveau('Anna') + await niveau('Bert') + await niveau('Cees'), 'rustiggedurfdgewoon');
   await allen(openDossier);
-  stap('uitleg, gelijke start en dossier openen');
+  stap('uitleg, gelijke start, opdracht kiezen en dossier openen');
 
   // Dossier alleen leesbaar zolang je vasthoudt; de strook beweegt niet
   const plek = () => A.evaluate(() => { const r = document.getElementById('leesstrook').getBoundingClientRect(); return { x: r.x, y: r.y, h: r.height }; });
@@ -108,12 +116,17 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   assert.equal(await A.locator('#missiekaart.toon').count(), 0);
 
   await tik(A, 'voltooid'); await A.locator('[data-a="getuige"]', { hasText: 'Bert' }).click(); await tik(A, 'voltooid-ok');
+  await zie(A, 'Je volgende opdracht'); await foto(A, 'kiezen'); await kies(A, 'gedurfd');
   await wachtPunten(A, 8);
-  await tik(A, 'joker'); await tik(A, 'joker-ok');
+  await tik(A, 'joker'); await zie(A, 'Wissel gratis voor'); await foto(A, 'wisselen'); await tik(A, 'joker-ok', '[data-val="rustig"]');
   await zie(A, 'kost 1 punt');
   await tik(C, 'kan-niet'); await tik(C, 'kan-niet-ok', '[data-val="ontbreekt"]');
+  await zie(C, 'Je volgende opdracht'); await kies(C, 'rustig');
   await zie(C, 'Nieuwe opdracht');
   stap('dossier lezen, Geflikt!, Andere opdracht en Kan niet');
+
+  // Host moet nog kiezen terwijl Bert betrapt wordt: het betrapscherm gaat voor, daarna staat de keuze er weer
+  await tik(H, 'kan-niet'); await tik(H, 'kan-niet-ok', '[data-val="kan_niet"]'); await zie(H, 'Je volgende opdracht');
 
   // Terecht betrapt, met meedoener
   await A.locator('[data-a="betrap"][aria-label="Betrap Bert"]').click();
@@ -133,7 +146,8 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await allen((p) => p.locator('.uitslag button').click());
   await wachtPunten(A, 14); await wachtPunten(C, 2); await wachtPunten(B, -5);
   await zie(B, 'Nieuwe opdracht over');
-  stap('Betrapt! met Je hebt me!');
+  await zie(H, 'Je volgende opdracht'); await kies(H, 'gewoon'); await H.locator('#leesstrook').waitFor();
+  stap('Betrapt! met Je hebt me!, ook voor wie nog moest kiezen');
 
   // Mooi niet!, straks rechtgezet; pas na de rust van 5 seconden
   await H.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
@@ -155,7 +169,7 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   stap('Betrapt! met Mooi niet!');
 
   // Vlak na Geflikt! betrapt: het scherm zegt dat de vorige opdracht al veilig is
-  await tik(C, 'voltooid'); await tik(C, 'voltooid-ok'); await zie(C, 'Houd hier vast');
+  await tik(C, 'voltooid'); await tik(C, 'voltooid-ok'); await kies(C, 'gedurfd'); await zie(C, 'Houd hier vast');
   await A.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
   await zie(C, 'Die is al Geflikt! en dus veilig');
   await foto(C, 'net-geflikt');
@@ -179,12 +193,13 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
     const raak = H.locator('[data-a="toch-raak"][data-val="ja"]');
     if (await raak.count()) { await raak.first().click(); await zie(H, 'Rechtgezet'); rechtgezet = true; }
     const oordeel = H.locator('[data-a="kan-niet-oordeel"][data-val="onterecht"]');
-    if (await oordeel.count() && !kanNiet) { await oordeel.first().click(); await H.waitForTimeout(500); kanNiet = true; await foto(H, 'onthulling'); }
+    const vanCees = await sql(`select (select naam from spelers where id = onthul_volgorde[onthul_index + 1]) = 'Cees' from sessies where code = '${code}'`) === 't';
+    if (vanCees && await oordeel.count() && !kanNiet) { await oordeel.first().click(); await H.waitForTimeout(500); kanNiet = true; await foto(H, 'onthulling'); }
     if (!gewisseld && await zichtbaar(H, 'sloeg deze over')) { gewisseld = true; await H.waitForTimeout(1200); await foto(H, 'gewisseld'); }
     const oud = await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`);
     await H.locator('.feest-voet [data-a="onthul-volgende"]').click();
     for (let k = 0; k < 50 && oud === await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`); k++) await H.waitForTimeout(100);
-    await H.waitForTimeout(400);
+    await H.waitForTimeout(1200);   // de telefoon ververst elke seconde
   }
   assert(rechtgezet && kanNiet && gewisseld, 'Toch raak en Kan niet kwamen langs bij de onthulling');
   await tik(H, 'scorebord');
@@ -223,6 +238,7 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   await tik(T, 'test-begin', '[data-val="spel"]');
   if (await T.locator('[data-a="test-uitleg"]').getAttribute('aria-pressed') === 'true') await tik(T, 'test-uitleg');
   await tik(T, 'maak-test');
+  await kies(T, 'gewoon');
   const als = async (n) => { await T.locator('[data-a="test-als"]', { hasText: n }).click(); await T.locator('.testbalk .aan', { hasText: n }).waitFor(); await T.waitForTimeout(500); };   // tijdens het wisselen neemt de app geen tikken aan
   const slachtoffer = (await T.locator('[data-a="betrap"]').first().getAttribute('aria-label')).replace('Betrap ', '');
   await tik(T, 'betrap');

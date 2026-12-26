@@ -660,6 +660,159 @@ class Onthulling(Basis):
         self.assertEqual(t.veld(f"status from sessies where id = '{t.sid}'"), "onthulling")
 
 
+def niveaus(n, **aantal):
+    """Nepmissies met een niveau; niveaus(90) verdeelt ze gelijk, niveaus(90, gedurfd=2) geeft er 2 gedurfd en de rest gewoon."""
+    lijst = [v for v, k in aantal.items() for _ in range(k)] if aantal else ["rustig", "gewoon", "gedurfd"] * (n // 3 + 1)
+    lijst += ["gewoon"] * (n - len(lijst))
+    return [{**m, "durf": d} for m, d in zip(nepmissies(n), lijst)]
+
+
+class Kiezen(Basis):
+    """Rustig, Gewoon of Gedurfd vóór elke nieuwe opdracht."""
+
+    def setUp(self):
+        laad(niveaus(90))
+
+    def niveau(self, t, wie):
+        return t.veld(f"mi.durf from toewijzingen tw join geheim.missies mi on mi.id = tw.missie_id where tw.speler_id = '{t.id[wie]}'")
+
+    def tafel(self, *kiezen, durf="gewoon"):
+        t = Tafel()
+        for n in kiezen or t.id:
+            t(n, "kies_durf", p_durf=durf)
+        return t
+
+    def test_import_van_het_niveau(self):
+        m = nepmissies(4)
+        for x, d in zip(m, ("rustig", " Gedurfd ", "wild", None)):
+            x["durf"] = d
+        laad(m)
+        self.assertEqual(psql("select string_agg(durf, ',' order by id) from geheim.missies"), "rustig,gedurfd,gewoon,gewoon")
+
+    def test_eerst_kiezen_dan_pas_een_opdracht(self):
+        t = Tafel()
+        for _ in range(2):      # opnieuw openen verandert niets
+            m = t.missie("Anna")
+            self.assertEqual((m["kiezen"], m["heeft_missie"], m["status"], m["totaal"]), (True, False, "actief", 0))
+            self.assertNotIn("tekst", m)
+        self.assertEqual(t.veld(f"count(*) from toewijzingen where sessie_id = '{t.sid}'"), "0")
+        for n, d in zip(("Host", "Anna", "Bert"), ("rustig", "gewoon", "gedurfd")):
+            self.assertEqual(t(n, "kies_durf", p_durf=d), {"gevraagd": d, "durf": d})
+            self.assertEqual(self.niveau(t, n), d)
+            self.assertTrue(t.missie(n)["heeft_missie"])
+        self.fout("ongeldige_keuze", t, "Cees", "kies_durf", p_durf="wild")
+        self.fout("ongeldige_keuze", t, "Cees", "kies_durf", p_durf=None)
+
+    def test_dubbel_tikken_geeft_geen_tweede_opdracht(self):
+        t = self.tafel("Anna")
+        eerst = t.missie("Anna")["tekst"]
+        t("Anna", "kies_durf", p_durf="gedurfd")
+        self.assertEqual(t.missie("Anna")["tekst"], eerst)
+
+    def test_na_elke_uitkomst_weer_kiezen(self):
+        t = self.tafel()
+        t("Anna", "markeer_voltooid")
+        m = t.missie("Anna")
+        self.assertEqual((m["kiezen"], m["laatste"]["uitkomst"], m["totaal"]), (True, "geflikt", 8))
+        t("Anna", "kies_durf", p_durf="gedurfd")
+        self.assertEqual(self.niveau(t, "Anna"), "gedurfd")
+        self.assertTrue(t.missie("Anna")["joker_gratis"])
+        t("Bert", "kan_niet", p_reden="kan_niet")
+        self.assertTrue(t.missie("Bert")["kiezen"])
+        t.betrap("Host", "Cees", eerlijk=True)
+        self.assertEqual(t.missie("Cees")["status"], "wacht")
+        psql(f"update toewijzingen set wacht_tot = now() - interval '1 second' where speler_id = '{t.id['Cees']}'")
+        psql("select geheim.herinner()")
+        self.assertTrue(t.missie("Cees")["kiezen"])
+
+    def test_klok_begint_bij_de_keuze(self):
+        t = self.tafel("Host", "Bert", "Cees")
+        t.klok(12)
+        t("Anna", "kies_durf", p_durf="rustig")
+        t("Anna", "markeer_voltooid")
+        self.assertEqual(t.missie("Anna")["laatste"]["punten"], 8)
+
+    def test_niveau_op_geeft_het_dichtstbijzijnde(self):
+        laad(niveaus(60, rustig=1, gedurfd=1))
+        t = Tafel()
+        self.assertEqual(t("Anna", "kies_durf", p_durf="gedurfd"), {"gevraagd": "gedurfd", "durf": "gedurfd"})
+        self.assertEqual(t("Bert", "kies_durf", p_durf="gedurfd"), {"gevraagd": "gedurfd", "durf": "gewoon"})
+        laad(niveaus(40, rustig=20, gedurfd=20))
+        t = Tafel()
+        self.assertEqual(t("Anna", "kies_durf", p_durf="gewoon")["durf"], "rustig")
+
+    def test_keuze_gaat_voor_kerst_en_moeilijkheid(self):
+        laad([{**m, "thema": "algemeen" if m["durf"] == "gedurfd" else "kerst", "moeilijkheid": 3 if m["durf"] == "gedurfd" else 1} for m in niveaus(60)])
+        t = Tafel(p_thema="kerst", p_moeilijkheid="makkelijk")
+        self.assertEqual(t("Anna", "kies_durf", p_durf="gedurfd")["durf"], "gedurfd")
+
+    def test_wisselen_met_keuze(self):
+        t = self.tafel()
+        self.assertEqual(t("Anna", "wissel_opdracht", p_durf="rustig")["durf"], "rustig")
+        self.assertEqual((t.totaal("Anna"), t.missie("Anna")["joker_gratis"]), (0, False))
+        self.assertEqual(t("Anna", "wissel_opdracht", p_durf="gedurfd")["durf"], "gedurfd")
+        self.assertEqual(t.totaal("Anna"), -1)
+        t("Anna", "gebruik_joker")      # oude versie van de app
+        self.assertEqual((self.niveau(t, "Anna"), t.missie("Anna")["kiezen"] if "kiezen" in t.missie("Anna") else False), ("gewoon", False))
+        self.fout("ongeldige_keuze", t, "Anna", "wissel_opdracht", p_durf="wild")
+
+    def test_tijdens_het_kiezen(self):
+        t = self.tafel("Host", "Bert", "Cees")
+        self.fout("geen_opdracht", t, "Host", "beschuldig", p_beschuldigde=t.id["Anna"])
+        for f, a in (("wissel_opdracht", {"p_durf": "gewoon"}), ("markeer_voltooid", {}), ("kan_niet", {"p_reden": "kan_niet"})):
+            self.fout("geen_opdracht", t, "Anna", f, **a)
+        self.assertEqual(t.veld(f"string_agg(distinct opdracht_status, ',') from spelers where sessie_id = '{t.sid}'"), "actief")   # de tafel ziet niets
+        b = t.betrap("Host", "Bert", mee=["Anna"])     # meedoen kan, en kiezen terwijl een ander betrapt wordt ook
+        t("Anna", "kies_durf", p_durf="gewoon")
+        rpc(t.uid["Bert"], "reageer", p_beschuldiging=b, p_toegeven=True)
+        self.assertEqual((t.totaal("Anna"), t.missie("Anna")["heeft_missie"]), (2, True))
+
+    def test_laatste_tien_minuten(self):
+        t = self.tafel("Host", "Bert")
+        t.klok(36)
+        self.assertEqual(t("Anna", "kies_durf", p_durf="gewoon"), {"gevraagd": None, "durf": None})
+        m = t.missie("Anna")
+        self.assertEqual((m["heeft_missie"], m["kiezen"], m["status"]), (False, False, "klaar"))
+        psql("select geheim.herinner()")
+        self.assertEqual(t.veld(f"opdracht_status from spelers where id = '{t.id['Cees']}'"), "klaar")
+        laat = str(uuid.uuid4())
+        rpc(laat, "join_sessie", p_code=t.code, p_naam="Laat")
+        self.assertTrue(rpc(laat, "mijn_missie", p_sessie=t.sid)["heeft_missie"])
+
+    def test_wie_nooit_koos_staat_gewoon_in_de_onthulling(self):
+        t = self.tafel("Host", "Bert", "Cees")
+        t("Bert", "markeer_voltooid")
+        t("Host", "beeindig_spel")
+        o = t.onthulling()
+        self.assertEqual({n: [x["uitkomst"] for x in v["opdrachten"]] for n, v in o.items()},
+                         {"Host": ["niet_af"], "Anna": [], "Bert": ["geflikt"], "Cees": ["niet_af"]})
+        self.assertEqual((o["Anna"]["totaal"], o["Bert"]["totaal"]), (0, 8))
+        self.assertEqual(t.veld(f"cardinality(onthul_volgorde) from sessies where id = '{t.sid}'"), "4")
+        t("Host", "nieuwe_ronde")
+        t.start()
+        self.assertTrue(all(t.missie(n)["kiezen"] for n in t.id))
+
+    def test_opdrachten_op(self):
+        laad(niveaus(3))
+        t = Tafel()
+        uit = [t(n, "kies_durf", p_durf="rustig")["durf"] for n in t.id]
+        self.assertEqual(uit, ["rustig", "gewoon", "gedurfd", None])
+        self.assertEqual(t.missie("Cees")["status"], "klaar")
+
+    def test_testomgeving(self):
+        u, pin = str(uuid.uuid4()), psql("select waarde from geheim.config where sleutel = 'test_pin'")
+        sid = rpc(u, "maak_testsessie", p_pin=pin, p_host_naam="Ik", p_aantal=3)["sessie_id"]
+        for f in ("zet_gereed", "start_spel", "uitleg_gereed"):
+            rpc(u, f, p_sessie=sid)
+        self.assertEqual(psql(f"select count(*) from toewijzingen where sessie_id = '{sid}'"), "3")   # nepspelers kiezen niet
+        rpc(u, "kies_durf", p_sessie=sid, p_durf="gedurfd")
+        self.assertRegex(rpc(u, "mijn_missie", p_sessie=sid)["tekst"], r"^Testopdracht \d+ \(gedurfd\)")
+        nep = psql(f"select speler_id from toewijzingen tw join spelers x on x.id = tw.speler_id where x.sessie_id = '{sid}' and x.naam = 'Bert'")
+        rpc(u, "test_wissel", p_sessie=sid, p_speler=nep)
+        rpc(u, "markeer_voltooid", p_sessie=sid)
+        self.assertTrue(rpc(u, "mijn_missie", p_sessie=sid)["kiezen"])
+
+
 class Versies(unittest.TestCase):
     def test_app_en_service_worker_gelijk(self):
         app = re.search(r"APPVERSIE = 'v(\d+)'", (REPO / "app.js").read_text())[1]

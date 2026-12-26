@@ -1,5 +1,5 @@
 // Vervangt supabase-js in de browsertest: praat met server.js, die de echte databasefuncties aanroept.
-// Realtime is nagebootst: elke 300 ms opnieuw laden.
+// Realtime is nagebootst: elke seconde opnieuw laden (sneller hertekent het scherm onder de tik van de test vandaan).
 (() => {
   const post = (pad, body) => fetch(pad, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
   function createClient() {
@@ -24,7 +24,7 @@
         return q;
       },
       channel() {
-        const k = { bij: null, on(_t, _f, cb) { k.bij = cb; return k; }, subscribe(cb) { cb?.('SUBSCRIBED'); k.klok = setInterval(() => k.bij?.(), 300); return k; } };
+        const k = { bij: null, on(_t, _f, cb) { k.bij = cb; return k; }, subscribe(cb) { cb?.('SUBSCRIBED'); k.klok = setInterval(() => k.bij?.(), 1000); return k; } };
         return k;
       },
       removeChannel(k) { clearInterval(k?.klok); },
