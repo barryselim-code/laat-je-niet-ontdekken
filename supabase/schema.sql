@@ -107,7 +107,7 @@ create table if not exists public.sessies (
 );
 alter table public.sessies add column if not exists ronde int not null default 1;
 alter table public.sessies add column if not exists gebruikte_missies text[] not null default '{}';
--- Testmodus (avondnaam "barry-test-spel"): nepspelers, nepmissies en wisselen van perspectief
+-- Testmodus (alleen via maak_testsessie, met pincode): nepspelers, nepmissies en wisselen van perspectief
 alter table public.sessies add column if not exists test boolean not null default false;
 alter table public.sessies add column if not exists test_eigenaar uuid;
 alter table public.sessies add column if not exists test_als uuid;
@@ -391,7 +391,15 @@ begin
   if geheim.laatste10((select sessie_id from public.spelers where id = p_speler)) then
     update public.spelers set opdracht_status = 'klaar' where id = p_speler;
   else
-    perform geheim.wijs_toe(p_speler);
+    begin
+      perform geheim.wijs_toe(p_speler);
+    exception when raise_exception then
+      -- Opdrachten op: de geflikte opdracht blijft gewoon tellen, er komt alleen geen nieuwe
+      if sqlerrm <> 'pool_op' then raise; end if;
+      update public.spelers set opdracht_status = 'klaar' where id = p_speler;
+      update public.sessies set host_melding = 'De opdrachten zijn op. Niet iedereen kon een nieuwe opdracht krijgen.'
+       where id = (select sessie_id from public.spelers where id = p_speler);
+    end;
   end if;
 end $$;
 
@@ -475,8 +483,8 @@ create or replace function geheim.wijs_toe(p_speler uuid) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   sp public.spelers; s public.sessies; m geheim.missies;
-  v_levels int[]; v_kids boolean; v_used text[]; v_fams text[]; v_andere int; v_oud_soort text;
-  v_stage int; v_doelwit uuid; v_doelwitnaam text; v_woord text; v_getal int;
+  v_levels int[]; v_kids boolean; v_used text[]; v_fams text[]; v_fams_tafel text[]; v_oud_soort text;
+  v_soepel text[]; v_doelwit uuid; v_doelwitnaam text; v_woord text; v_getal int;
   v_tekst text; v_uitleg text; v_oud public.toewijzingen; v_bep text[];
 begin
   select * into sp from public.spelers where id = p_speler;
@@ -527,53 +535,58 @@ begin
     union select a.missie_id from public.afgeronde_opdrachten a where a.sessie_id = s.id
     union select unnest(s.gebruikte_missies)                     -- W12: eerdere rondes
   ) q;
+  -- Zelfde familie = variant van hetzelfde idee: niet twee keer bij dezelfde speler en niet bij twee spelers tegelijk
   select coalesce(array_agg(distinct mi.familie), '{}') into v_fams
+    from geheim.missies mi
+   where mi.familie is not null and mi.id in (
+     select v_oud.missie_id union select unnest(v_oud.gewisseld)
+     union select a.missie_id from public.afgeronde_opdrachten a where a.speler_id = p_speler
+     union select t.missie_id from public.toewijzingen t join public.spelers x on x.id = t.speler_id
+            where t.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and x.opdracht_status = 'actief');
+  select coalesce(array_agg(distinct mi.familie), '{}') into v_fams_tafel
     from geheim.missies mi where mi.id = any(v_used) and mi.familie is not null;
 
-  select count(*) into v_andere from public.spelers
-   where sessie_id = s.id and id <> p_speler and not verwijderd;
   -- M1: een andere opdracht is ook een ander soort opdracht (als de avond meer soorten heeft)
   select mi.soort into v_oud_soort from geheim.missies mi where mi.id = v_oud.missie_id;
+  if cardinality(s.soorten) < 2 then v_oud_soort := null; end if;
 
-  v_stage := 0;
-  loop
-    v_stage := v_stage + 1;
-    exit when v_stage > 4;
-    with cat as (
-      select t.categorie, count(*) c
-        from public.toewijzingen t join public.spelers x on x.id = t.speler_id
-       where t.sessie_id = s.id and t.speler_id <> p_speler and not x.verwijderd
-       group by t.categorie
-    )
-    select mi.* into m
-      from geheim.missies mi left join cat on cat.categorie = mi.categorie
-     where not (mi.id = any(v_used))
-       and (mi.familie is null or not (mi.familie = any(v_fams)))
-       and (v_stage >= 4 or mi.thema in (s.thema, 'algemeen'))
-       and (v_stage >= 3 or mi.soort = any(s.soorten))
-       and (v_oud_soort is null or cardinality(s.soorten) < 2 or mi.soort <> v_oud_soort or v_stage >= 4)
-       and (v_stage >= 2 or mi.moeilijkheid = any(v_levels))
-       and (mi.leeftijd <> '18+' or not v_kids)
-       and (mi.leeftijd <> 'kids' or v_kids)
-       and mi.vereist <@ s.context
-       and (cardinality(mi.eetstijl) = 0 or not ('eten' = any(s.context)) or s.eetstijl = any(mi.eetstijl))   -- W31
-       and geheim.past(v_bep, mi.vereist, mi.beperking)          -- W15: beperkingen nooit versoepelen
-       and (not mi.doelwit or exists (select 1 from public.spelers x
-             where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and geheim.past(geheim.bep(x.id), mi.vereist, mi.beperking)))
-       and (not mi.heeft_woord or exists (select 1 from geheim.woorden))
-     order by coalesce(cat.c, 0), random()
-     limit 1;
-    exit when m.id is not null;
-  end loop;
+  -- Onder "where" staan de eisen die nooit vervallen. De volgorde bepaalt de rest: wat bovenaan staat vervalt het laatst.
+  with cat as (
+    select t.categorie, count(*) c
+      from public.toewijzingen t join public.spelers x on x.id = t.speler_id
+     where t.sessie_id = s.id and t.speler_id <> p_speler and not x.verwijderd
+     group by t.categorie
+  )
+  select mi.* into m
+    from geheim.missies mi left join cat on cat.categorie = mi.categorie
+   where not (mi.id = any(v_used))
+     and (mi.leeftijd <> '18+' or not v_kids)
+     and (mi.leeftijd <> 'kids' or v_kids)
+     and mi.vereist <@ s.context
+     and (cardinality(mi.eetstijl) = 0 or not ('eten' = any(s.context)) or s.eetstijl = any(mi.eetstijl))   -- W31
+     and geheim.past(v_bep, mi.vereist, mi.beperking)          -- W15: beperkingen nooit versoepelen
+     and (not mi.doelwit or exists (select 1 from public.spelers x
+           where x.sessie_id = s.id and x.id <> p_speler and not x.verwijderd and geheim.past(geheim.bep(x.id), mi.vereist, mi.beperking)))
+     and (not mi.heeft_woord or exists (select 1 from geheim.woorden))
+   order by mi.thema not in (s.thema, 'algemeen'),
+            not (mi.soort = any(s.soorten)),
+            not (mi.moeilijkheid = any(v_levels)),
+            coalesce(mi.familie = any(v_fams), false),
+            mi.thema <> s.thema,                               -- besluit 15 nov: algemeen pas als er geen passende kerstopdracht meer is
+            coalesce(mi.soort = v_oud_soort, false),
+            coalesce(mi.familie = any(v_fams_tafel), false),   -- liefst een idee dat nog niemand vanavond had
+            coalesce(cat.c, 0), random()
+   limit 1;
 
   if m.id is null then
-    update public.sessies set host_melding = 'De opdrachten zijn op. Niet iedereen kon een (nieuwe) opdracht krijgen.'
-     where id = s.id;
     raise exception 'pool_op';
   end if;
-  if v_stage > 1 then
-    update public.sessies set host_melding = 'Er waren weinig opdrachten over, dus de filters zijn versoepeld'
-      || case v_stage when 2 then ' (moeilijkheid).' when 3 then ' (moeilijkheid en soort).' else ' (moeilijkheid, soort en thema).' end
+  v_soepel := array_remove(array[
+    case when not (m.moeilijkheid = any(v_levels)) then 'moeilijkheid' end,
+    case when not (m.soort = any(s.soorten)) then 'soort' end,
+    case when m.thema not in (s.thema, 'algemeen') then 'thema' end], null);
+  if cardinality(v_soepel) > 0 then
+    update public.sessies set host_melding = 'Er waren weinig opdrachten over, dus de filters zijn versoepeld (' || array_to_string(v_soepel, ', ') || ').'
      where id = s.id;
   end if;
 
@@ -667,23 +680,15 @@ begin
   if v_naam = '' then raise exception 'naam_leeg'; end if;
   perform geheim.opruimen();
   if cardinality(v_soorten) = 0 then v_soorten := '{praten,sturen,doen}'; end if;  -- minstens één soort
-  insert into public.sessies (code, naam, thema, moeilijkheid, context, punten_aan, soorten, test, test_eigenaar)
+  insert into public.sessies (code, naam, thema, moeilijkheid, context, punten_aan, soorten)
   values (geheim.nieuwe_code(), coalesce(nullif(left(trim(p_naam), 40), ''), 'Betrapt!'),
           coalesce(nullif(lower(p_thema), ''), 'kerst'), coalesce(p_moeilijkheid, 'gemengd'),
-          coalesce(p_context, '{}'), coalesce(p_punten, true), v_soorten,
-          lower(trim(coalesce(p_naam, ''))) = 'barry-test-spel',
-          case when lower(trim(coalesce(p_naam, ''))) = 'barry-test-spel' then auth.uid() end)
+          coalesce(p_context, '{}'), coalesce(p_punten, true), v_soorten)
   returning * into s;
   insert into public.spelers (sessie_id, user_id, naam, volgnr)
   values (s.id, auth.uid(), v_naam, 1) returning id into v_speler;
   update public.sessies set host_id = v_speler where id = s.id;
   insert into public.aanwezig values (v_speler, now());
-  if s.test then
-    insert into public.spelers (sessie_id, user_id, naam, volgnr, gereed)
-    select s.id, gen_random_uuid(), n, 1 + i, true
-      from unnest(array['Anna','Bert','Cees']) with ordinality as t(n, i)
-     where lower(n) <> lower(v_naam);
-  end if;
   return json_build_object('sessie_id', s.id, 'code', s.code, 'speler_id', v_speler);
 end $$;
 

@@ -248,6 +248,9 @@ class Testomgeving(Basis):
         self.assertEqual(psql(f"select count(*) from toewijzingen where sessie_id = '{r['sessie_id']}' and missie_id not like 'test-%'"), "0")
 
 
+    def test_avondnaam_geeft_geen_testavond(self):
+        r = rpc(str(uuid.uuid4()), "maak_sessie", p_naam="barry-test-spel", p_host_naam="Ik")
+        self.assertEqual(psql(f"select test, (select count(*) from spelers where sessie_id = s.id) from sessies s where id = '{r['sessie_id']}'"), "f|1")
 
 
 class Lobby(Basis):
@@ -439,9 +442,70 @@ class Opdrachten(Basis):
         t = Tafel(context=("kinderen",))
         self.assertEqual(t.veld(f"count(*) from toewijzingen where sessie_id = '{t.sid}' and missie_id like 'nep%'"), "0")
 
+    def test_opdrachten_op(self):
+        laad(nepmissies(5))
+        self.addCleanup(laad, nepmissies(90))
+        t = Tafel()
+        t("Bert", "gebruik_joker")
+        self.fout("pool_op", t, "Anna", "gebruik_joker")
+        self.assertTrue(t.missie("Anna")["joker_gratis"])
+        # Geflikt! telt ook als er geen nieuwe opdracht meer is
+        t("Anna", "markeer_voltooid")
+        m = t.missie("Anna")
+        self.assertEqual((m["totaal"], m["status"]), (8, "klaar"))
+        self.assertIn("zijn op", t.veld(f"host_melding from sessies where id = '{t.sid}'"))
 
+    def test_kerst_gaat_voor(self):
+        kerst = [{**m, "id": "k" + m["id"], "familie": "k" + m["familie"], "thema": "kerst"} for m in nepmissies(12)]
+        laad(nepmissies(40) + kerst)
+        self.addCleanup(laad, nepmissies(90))
+        t = Tafel(p_thema="kerst")
+        for _ in range(4):
+            for n in ("Anna", "Bert"):
+                t(n, "gebruik_joker")
+        # 4 + 8 = precies de 12 kerstopdrachten, zonder melding dat er iets versoepeld is
+        gehad = t.veld(f"string_agg(array_to_string(gewisseld || missie_id, ','), ',') from toewijzingen where sessie_id = '{t.sid}'").split(",")
+        self.assertEqual(sorted(gehad), sorted(m["id"] for m in kerst))
+        t("Anna", "gebruik_joker")
+        self.assertEqual(t.veld(f"missie_id like 'nep%' from toewijzingen where speler_id = '{t.id['Anna']}'"), "t")
+        self.assertEqual(t.veld(f"host_melding from sessies where id = '{t.sid}'"), "")
+        # op een gewone avond nooit kerst zolang er algemene zijn
+        self.assertEqual(psql(f"select count(*) from toewijzingen where sessie_id = '{Tafel(p_thema='algemeen').sid}' and missie_id like 'k%'"), "0")
 
+    def test_familie_mag_later_terug_maar_niet_dubbel(self):
+        # 8 families met elk 6 varianten: de oude regel (elke familie één keer) stopte na 8 opdrachten
+        laad([{**m, "familie": f"fam-{i % 8}"} for i, m in enumerate(nepmissies(48))])
+        self.addCleanup(laad, nepmissies(90))
+        t = Tafel()
+        gehad = {n: [] for n in t.id}
+        fam = lambda n: t.veld(f"familie from geheim.missies where id = (select missie_id from toewijzingen where speler_id = '{t.id[n]}')")
+        for ronde in range(5):
+            nu = {n: fam(n) for n in t.id}
+            self.assertEqual(len(set(nu.values())), 4, nu)
+            for n in t.id:
+                gehad[n].append(fam(n))
+                if ronde < 4:
+                    t(n, "markeer_voltooid")
+        for n, f in gehad.items():
+            self.assertEqual(len(f), len(set(f)), (n, f))
+        self.assertEqual(psql(f"select count(*) from (select missie_id from afgeronde_opdrachten where sessie_id = '{t.sid}' union all"
+                              f" select missie_id from toewijzingen where sessie_id = '{t.sid}') q"), "20")
 
+    def test_lange_avond_met_tien_spelers(self):
+        # Het echte bestand, twee drukke rondes: niemand loopt vast en geen enkele opdracht komt terug
+        zet_web((REPO / "missies.json").read_text())
+        psql("select public.ververs_missies() \\g /dev/null")
+        self.addCleanup(laad, nepmissies(90), {"algemeen": ["lepel"]})
+        t = Tafel("Host", *(f"P{i}" for i in range(9)), p_thema="kerst", context=("eten", "drinken", "gastheer", "versiering"), eetstijl="gewoon")
+        for ronde in range(2):
+            for _ in range(10):
+                psql("".join(f"set request.jwt.claims = '{json.dumps({'sub': u})}'; select public.markeer_voltooid('{t.sid}') \\g /dev/null\n" for u in t.uid.values()))
+            self.assertEqual(t.veld(f"count(*) from spelers where sessie_id = '{t.sid}' and opdracht_status = 'actief'"), "10")
+            self.assertEqual(t.veld(f"count(*) - count(distinct missie_id) from afgeronde_opdrachten where sessie_id = '{t.sid}'"), "0")
+            t("Host", "beeindig_spel")
+            if ronde == 0:
+                t("Host", "nieuwe_ronde")
+                t.start()
 
 
 class Betrappen(Basis):
