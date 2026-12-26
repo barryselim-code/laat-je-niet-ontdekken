@@ -1,0 +1,190 @@
+// Browsertest: een hele avond met vier telefoons, van aanschuiven tot en met een tweede ronde.
+// Eerst ./tests/database.sh, daarna: node tests/avond.js [map voor schermafbeeldingen]
+// Gebruikt nepmissies; er komt nooit een echte missietekst in beeld.
+const fs = require('fs'), path = require('path'), assert = require('assert');
+const { chromium } = require('playwright');
+const { start, psql } = require('./server');
+const PLAATJES = process.argv[2];
+const NEP = fs.readFileSync(path.join(__dirname, 'nep-supabase.js'), 'utf8');
+const fouten = [], telefoons = {};
+const stap = (t) => console.log('✓ ' + t);
+
+async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.error.message); return r.uit; }
+
+(async () => {
+  const missies = Array.from({ length: 60 }, (_, i) => ({ id: `nep-${i}`, tekst: `NEPMISSIE ${i} met {doelwit}`, uitleg: 'nep', categorie: ['gesprek', 'tafel', 'beïnvloeden'][i % 3], familie: `f${i}`, moeilijkheid: 2 }));
+  await sql(`select public.beheer_import((select waarde from geheim.config where sleutel = 'beheer_token'), '${JSON.stringify(missies)}', null, true)`);
+  const { server, url } = await start();
+  const browser = await chromium.launch();
+
+  async function telefoon(naam, rechten = []) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, reducedMotion: 'reduce', permissions: rechten });
+    await ctx.route((u) => u.hostname !== 'localhost', (r) => r.abort());
+    await ctx.addInitScript(NEP);
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(10000);
+    p.on('pageerror', (e) => fouten.push(`${naam}: ${e.message}`));
+    p.on('console', (m) => { if (['error', 'warning'].includes(m.type()) && !/ERR_FAILED|AudioContext/.test(m.text())) fouten.push(`${naam}: ${m.text()}`); });
+    return (telefoons[naam] = p);
+  }
+  const foto = async (p, naam) => { if (PLAATJES) { fs.mkdirSync(PLAATJES, { recursive: true }); await p.screenshot({ path: path.join(PLAATJES, naam + '.png') }); } };
+  const tik = (p, actie, extra = '') => p.locator(`[data-a="${actie}"]${extra}`).first().click();
+  const zie = (p, tekst) => p.getByText(tekst).first().waitFor();
+  const allen = (f) => Promise.all(Object.values(telefoons).map(f));
+
+  async function opstart(p, naam) {
+    await zie(p, 'Wie zit hier aan tafel?');
+    await tik(p, 'geslacht', '[data-val="v"]');
+    await tik(p, 'opstart-verder');
+    await zie(p, 'Kies je zoemer');
+    assert.equal(await p.locator('[data-a="zoemer-kies"][aria-checked="true"]').count(), 1);
+    await tik(p, 'zoemer-kies', '[data-i="1"]');
+    assert.equal(await p.locator('[data-a="zoemer-kies"][data-i="1"]').getAttribute('aria-checked'), 'true');
+    if (naam === 'Anna') await foto(p, 'zoemer');
+    await tik(p, 'opstart-verder');
+    await zie(p, 'Meldingen');
+    if (naam === 'Anna') await foto(p, 'meldingen');
+    await tik(p, 'opstart-verder');
+    if (naam === 'Anna') await tik(p, 'beperking', '[data-val="reiken"]');
+    if (naam === 'Anna') await foto(p, 'profiel');
+    await tik(p, 'opstart-gereed');
+    await zie(p, 'Aan tafel');
+  }
+  async function uitleg(p) {
+    for (let i = 0; i < 4; i++) await tik(p, 'uitleg-volgende');
+    await tik(p, 'uitleg-klaar');
+  }
+  async function openDossier(p) {
+    await tik(p, 'zegel');
+    await tik(p, 'naar-missie');
+    await p.locator('#leesstrook').waitFor();
+  }
+  const punten = async (p) => Number((await p.locator('.sk-punten .pv b').first().textContent()).replace('−', '-'));
+  const wachtPunten = (p, n) => p.waitForFunction((w) => document.querySelector('.sk-punten .pv b')?.textContent.replace('−', '-') === String(w), n);
+
+  // Avond starten en aanschuiven
+  const H = await telefoon('Host');
+  await H.goto(url);
+  await tik(H, 'view', '[data-v="nieuw"]');
+  await H.fill('#f-naam', 'Proefavond'); await H.fill('#f-host', 'Host');
+  await tik(H, 'eetstijl', '[data-val="gourmet"]');
+  await foto(H, 'nieuwe-avond');
+  await tik(H, 'maak');
+  await opstart(H, 'Host');
+  const code = (await H.locator('.bigcode').textContent()).trim();
+  for (const n of ['Anna', 'Bert', 'Cees']) {
+    const p = await telefoon(n);
+    await p.goto(`${url}?code=${code}`);
+    await p.fill('#f-sp', n); await tik(p, 'join');
+    if (n === 'Cees') await H.locator('[data-a="start"][disabled]').waitFor();   // host kan pas starten als iedereen gereed is
+    await opstart(p, n);
+  }
+  const { Anna: A, Bert: B, Cees: C } = telefoons;
+  await H.locator('[data-a="start"]:not([disabled])').waitFor();
+  await foto(H, 'lobby');
+  stap('aanschuiven, opstartscherm en lobby');
+
+  // Gelijke start
+  await tik(H, 'start');
+  await uitleg(H);
+  await zie(H, 'Even wachten op de rest');
+  await foto(H, 'wachten');
+  await Promise.all([A, B, C].map(uitleg));
+  await allen(openDossier);
+  stap('uitleg, gelijke start en dossier openen');
+
+  // Dossier alleen leesbaar zolang je vasthoudt; de strook beweegt niet
+  const plek = () => A.evaluate(() => { const r = document.getElementById('leesstrook').getBoundingClientRect(); return { x: r.x, y: r.y, h: r.height }; });
+  const voor = await plek();
+  await A.mouse.move(voor.x + 40, voor.y + 20); await A.mouse.down();
+  await A.locator('#missiekaart.toon').waitFor(); await A.waitForTimeout(300);
+  assert.match(await A.locator('.ds2-tekst').innerText(), /NEPMISSIE/);
+  assert.deepEqual(await plek(), voor);
+  await foto(A, 'dossier');
+  await A.mouse.up();
+  assert.equal(await A.locator('#missiekaart.toon').count(), 0);
+
+  await tik(A, 'voltooid'); await A.locator('[data-a="getuige"]', { hasText: 'Bert' }).click(); await tik(A, 'voltooid-ok');
+  await wachtPunten(A, 8);
+  await tik(A, 'joker'); await tik(A, 'joker-ok');
+  await zie(A, 'kost 1 punt');
+  await tik(C, 'kan-niet'); await tik(C, 'kan-niet-ok', '[data-val="ontbreekt"]');
+  await zie(C, 'Nieuwe opdracht');
+  stap('dossier lezen, Geflikt!, Andere opdracht en Kan niet');
+
+  // Terecht betrapt, met meedoener
+  await A.locator('[data-a="betrap"][aria-label="Betrap Bert"]').click();
+  await zie(A, 'Jij betrapt Bert'); await zie(H, 'Anna betrapt Bert!'); await zie(C, 'Anna betrapt Bert!');
+  await foto(H, 'betrapscherm');
+  await C.locator('.bs-ook').click(); await zie(C, 'Jij zag het ook');
+  await B.locator('.accused').waitFor(); await foto(B, 'verdachte');
+  await tik(B, 'kies', '[data-val="ja"]'); await tik(B, 'reageer');
+  await allen(async (p) => { await p.locator('.uitslag').waitFor(); });
+  await foto(A, 'uitslag');
+  await allen((p) => p.locator('.uitslag button').click());
+  await wachtPunten(A, 14); await wachtPunten(C, 2); await wachtPunten(B, -5);
+  await zie(B, 'Nieuwe opdracht over');
+  stap('Betrapt! met Je hebt me!');
+
+  // Mooi niet!, straks rechtgezet; pas na de rust van 5 seconden
+  assert.equal(await H.locator('[data-a="betrap"]').count(), 0, 'na de uitslag even geen betrapknoppen');
+  await H.locator('[data-a="betrap"][aria-label="Betrap Cees"]').click();
+  await C.locator('.accused').waitFor();
+  await tik(C, 'kies', '[data-val="nee"]'); await tik(C, 'reageer');
+  await allen(async (p) => { await p.locator('.uitslag').waitFor(); await p.locator('.uitslag button').click(); });
+  await wachtPunten(H, -3);
+  stap('Betrapt! met Mooi niet!');
+
+  // Laatste 10 minuten
+  await sql(`update sessies set gestart_op = now() - interval '36 minutes' where code = '${code}'`);
+  await allen((p) => p.locator('.sk-tijd.rood').waitFor());
+  await zie(A, 'niet in de laatste 10 min');
+  await foto(A, 'laatste-tien');
+  stap('laatste 10 minuten');
+
+  // Onthulling
+  await tik(H, 'beeindig'); await tik(H, 'beeindig-ok');
+  await zie(H, 'Het dossier van'); await zie(A, 'Kijk mee op het scherm van de host.');
+  let rechtgezet = false, kanNiet = false;
+  for (let i = 0; i < 40 && !(await H.locator('[data-a="scorebord"]').count()); i++) {
+    const raak = H.locator('[data-a="toch-raak"][data-val="ja"]');
+    if (await raak.count()) { await raak.first().click(); await zie(H, 'Rechtgezet'); rechtgezet = true; }
+    const oordeel = H.locator('[data-a="kan-niet-oordeel"][data-val="onterecht"]');
+    if (await oordeel.count() && !kanNiet) { await oordeel.first().click(); await H.waitForTimeout(500); kanNiet = true; await foto(H, 'onthulling'); }
+    const oud = await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`);
+    await H.locator('.feest-voet [data-a="onthul-volgende"]').click();
+    for (let k = 0; k < 50 && oud === await sql(`select onthul_index || onthul_stap || onthul_opdracht from sessies where code = '${code}'`); k++) await H.waitForTimeout(100);
+    await H.waitForTimeout(400);
+  }
+  assert(rechtgezet && kanNiet, 'Toch raak en Kan niet kwamen langs bij de onthulling');
+  await tik(H, 'scorebord');
+  await allen((p) => p.locator('.eindstand').waitFor());
+  await foto(H, 'eindstand');
+  const stand = Object.fromEntries((await sql(`select naam, eindscore from spelers where sessie_id = (select id from sessies where code = '${code}')`)).split('\n').map((r) => r.split('|')));
+  // Host: +6 na rechtzetten, −3 niet af. Anna: 8 + 6 − 3. Bert: −5 (wachtte nog op een opdracht). Cees: +2, −3 Kan niet, −5 gelogen.
+  assert.deepEqual(stand, { Host: '3', Anna: '11', Bert: '-5', Cees: '-6' });
+  assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*11 punten/);
+  stap('onthulling, rechtzetten en eindstand');
+
+  await tik(H, 'nieuwe-ronde');
+  await H.locator('[data-a="start"]:not([disabled])').click();
+  await uitleg(A);
+  await zie(A, 'Even wachten op de rest');
+  stap('nog een ronde');
+
+  // Spelregels, menu en de teksten die gelijk moeten zijn aan het ontwerp
+  await tik(A, 'menu'); await tik(A, 'speluitleg');
+  await zie(A, 'Zo speel je Betrapt!');
+  if (PLAATJES) await A.screenshot({ path: path.join(PLAATJES, 'spelregels.png'), fullPage: true });
+  stap('menu en spelregels');
+
+  await browser.close(); server.close();
+  // Een telefoon die nog de eindstand ophaalt terwijl de host al een nieuwe ronde begint, krijgt 'nog_geheim' en ververst daarna vanzelf.
+  assert.deepEqual(fouten.filter((f) => !f.includes('nog_geheim')), [], 'fouten in de console');
+  console.log('Hele avond gespeeld zonder fouten.');
+})().catch(async (e) => {
+  console.error('MISLUKT:', e.message.split('\n').slice(0, 3).join('\n'));
+  if (PLAATJES) for (const [n, p] of Object.entries(telefoons)) await p.screenshot({ path: path.join(PLAATJES, `mislukt-${n}.png`) }).catch(() => {});
+  if (fouten.length) console.error(fouten.join('\n'));
+  process.exit(1);
+});

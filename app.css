@@ -1111,10 +1111,11 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .knopjes.drie-k small { font-size: 10px; font-weight: 600; color: var(--muted); }
 /* D13: profiel */
 .pf-stempel { font-family: var(--stempel); font-size: 16px; padding: 4px 10px 2px; border: 3px solid var(--kerstrood); border-radius: 8px; color: var(--kerstrood); transform: rotate(-6deg); }
-.profiel-scherm .body { gap: 14px; }
+.profiel-scherm .body { gap: 12px; }
+.profiel-scherm .pf-titel { font-size: 27px; }
 .pf-p { margin: 0; font-size: 15px; line-height: 1.55; color: #4A3A30; }
 .pf-lijst { display: flex; flex-direction: column; gap: 8px; }
-.pf-rij { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 14px; border-radius: 16px; background: #fff; border: 1.5px solid var(--rand2); color: #2A1A14; font: inherit; text-align: left; }
+.pf-rij { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 10px 14px; border-radius: 16px; background: #fff; border: 1.5px solid var(--rand2); color: #2A1A14; font: inherit; text-align: left; }
 .pf-rij[aria-checked="true"] { border-color: var(--kerstrood); background: #FFF6F5; }
 .pf-rij > span:last-child { display: flex; flex-direction: column; gap: 2px; }
 .pf-rij b { font-size: 16px; }
@@ -1128,7 +1129,9 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .mock .knopjes > span:only-child { flex: 1; }
 
 /* ---------- opstartscherm in de groep en eigen zoemer ---------- */
-.opstart .body { gap: 14px; }
+.opstart .body { gap: 12px; }
+.opstart .titel-serif { font-size: 27px; }
+.opstart .foot, .profiel-scherm .foot { position: sticky; bottom: 0; z-index: 2; background: inherit; padding-top: 12px; }
 .oz-avond { font-family: var(--serif, Georgia, serif); font-size: 18px; color: var(--kerstrood); font-weight: 700; }
 .oz-stappen { display: flex; align-items: center; gap: 6px; padding: 4px 24px 0; }
 .oz-stappen i { width: 26px; height: 5px; border-radius: 3px; background: #E3D3BC; }
@@ -1139,9 +1142,15 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .oz-status svg { width: 22px; height: 22px; flex: none; color: #8A6E58; }
 .oz-status.ok { border-color: #B9D3C3; background: #EEF6F0; }
 .oz-status.ok svg { color: var(--den, #1F5C45); }
-.opstart .mn-zoemers { padding: 0; }
-.opstart .zm { border-color: #DCCAB0; background: #fff; color: var(--ink); }
+.zm-speel, .zm-vink { display: none; }
+.opstart .mn-zoemers { padding: 0; gap: 10px; }
+.opstart .zm { position: relative; min-height: 86px; display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; padding: 12px; border-radius: 16px; border: 2px solid #EFE2CD; background: #fff; color: var(--ink); font-size: 16px; font-weight: 700; text-align: left; }
 .opstart .zm.aan { border-color: var(--kerstrood); background: #FBEAEA; color: var(--kerstrood); }
+.opstart .zm-speel { width: 34px; height: 34px; border-radius: 50%; background: #F6E7CF; color: var(--kerstrood); display: flex; align-items: center; justify-content: center; }
+.opstart .zm.aan .zm-speel { background: var(--kerstrood); color: #fff; }
+.zm-speel svg, .zm-vink svg { width: 14px; height: 14px; }
+.opstart .zm-vink { position: absolute; right: 10px; top: 10px; width: 24px; height: 24px; border-radius: 50%; background: var(--kerstrood); color: #fff; display: flex; align-items: center; justify-content: center; }
+.opstart .zm.zm-eigen { min-height: 52px; flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; }
 .zm-eigen { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: 8px; }
 .zm-eigen svg { width: 18px; height: 18px; }
 .mn-zm-wrap { padding: 2px 8px 10px 44px; }
@@ -1250,6 +1259,21 @@ mark.ds-nadruk { background: none; color: #F3D58E; border-bottom: 2px solid rgba
 .uw-av svg { width: 100%; height: 100%; }
 .oz-tip { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 14px; background: #F4E8D4; border: 1px solid #E3D3BE; font-size: 13px; line-height: 1.45; color: #4A3A30; }
 .oz-tip b { font-size: 14px; color: var(--ink); }
+.oz-popup { padding: 14px; border-radius: 18px; background: #F4E8D4; border: 1px solid #E3D3BE; display: flex; flex-direction: column; gap: 12px; color: var(--ink); }
+.oz-popup h2 { margin: 0; font-size: 16px; font-weight: 800; }
+.oz-voorbeeld { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 14px; background: #fff; box-shadow: 0 3px 10px rgba(58,12,15,.14); }
+.oz-voorbeeld small { font-size: 12px; color: #6B5A4E; }
+.oz-vb-ico { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--kerstrood); color: #FBF3E4; display: flex; align-items: center; justify-content: center; }
+.oz-vb-ico svg { width: 20px; height: 20px; }
+.oz-vb-t { flex-grow: 1; display: flex; flex-direction: column; gap: 1px; font-size: 13px; color: #6B5A4E; }
+.oz-vb-t b { font-size: 14px; color: var(--ink); }
+.oz-popup ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.oz-popup li { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.45; }
+.oz-popup li > span:last-child { padding-top: 2px; }
+.oz-popup .nr { flex: none; width: 24px; height: 24px; border-radius: 50%; background: #E9C774; color: #3A0C0F; font-size: 13px; font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.oz-popup > small { font-size: 13px; line-height: 1.45; color: #5E4E42; }
+.oz-noot { margin: 0 2px; font-size: 13px; line-height: 1.45; color: #4A3A30; }
+.oz-noot b { color: var(--ink); }
 
 /* ---------- ronde 3: het vel schuift omhoog uit het dossier (D16) ---------- */
 /* De layout beweegt niet: dossier en strook blijven staan, het vel komt er als laag bovenop. */

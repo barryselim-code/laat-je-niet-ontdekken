@@ -1,103 +1,87 @@
 # Betrapt!
 
-Installeerbare web-app (PWA) waarin iedereen aan tafel een geheime opdracht krijgt. Voer hem ongemerkt uit en word niet betrapt. De app draait op GitHub Pages; Supabase is de backend (database, realtime en anonieme login).
+Installeerbare web-app (PWA) voor aan tafel. Iedereen krijgt een geheime opdracht: voer hem ongemerkt uit en word niet betrapt. De app draait op GitHub Pages, Supabase is de backend (database, realtime, anonieme login en pushmeldingen).
 
-**De missies staan nooit in deze repository.** Ze gaan via de beheerpagina rechtstreeks en versleuteld de database in.
+**Let op voor meespelers:** `missies.json` staat leesbaar in deze repository. Open dat bestand niet als je zelf meespeelt.
 
 ## Woorden in het spel
 
-| Onderdeel | Naam in de app |
+In de app staan andere woorden dan in de code en de database.
+
+| In de code | In de app |
 | --- | --- |
-| Missie | Opdracht |
-| Beschuldigen | Betrap! |
-| Meedoen | Ik zag het ook! |
-| Toegeven | Je hebt me! |
-| Afwijzen | Mooi niet! |
-| Voltooid | Geflikt! |
-| Ontmaskerd | Betrapt |
-| Voltooid en nooit verdacht | Ongezien |
-| Joker | Andere opdracht |
-| Winnaar | Sluwste van de tafel |
-| Meeste terechte betrappingen | Haviksoog |
-| Opdracht met de minste verdenkingen | Onder de radar |
+| missie | opdracht |
+| beschuldigen, beschuldiging | Betrapt! |
+| meedoen | Ik zag het ook! |
+| toegeven | Je hebt me! |
+| afwijzen | Mooi niet! |
+| voltooid | Geflikt! |
+| joker | Andere opdracht |
 
-In de code en de database heten de dingen nog zoals in het framework (missie, beschuldiging, joker).
+## Zo werkt een avond
 
-## Wat zit erin (MVP voor kerst)
+1. De host maakt een avond aan; de rest schuift aan met een code van vier letters of de QR-code.
+2. Iedereen kiest man of vrouw en een avatar, een zoemer, meldingen en wat er in het profiel hoort (niet mee-eten, geen drankje, geen vlees, geen vis, niet reiken, niemand aan mijn bord).
+3. Na de uitleg drukt iedereen op *Gereed*. Dan beginnen de 45 minuten.
+4. Na *Geflikt!* volgt direct een nieuwe opdracht, na een betrapping na één minuut. In de laatste 10 minuten komen er geen nieuwe opdrachten meer.
+5. Bij *Betrapt!* ligt het spel bij iedereen stil tot de verdachte kiest: *Je hebt me!* of *Mooi niet!*
+6. Daarna loopt de host op de telefoon alle dossiers langs, en volgt de eindstand.
 
-- Sessie aanmaken met thema (kerst/algemeen), moeilijkheid, context en punten aan/uit
-- Deelnemen met 4-letterige code of QR-code; lobby met live spelerslijst
-- Unieke missies per speler (geen dubbele families, spreiding over categorieën, doelwitten eerlijk verdeeld)
-- Missie verborgen; vasthouden om te tonen, loslaten of 5 seconden = weg
-- Geen tekstselectie of browsermenu's (zoals de Chrome-zoekbalk) in de app
-- Joker in de eerste 10 minuten; host kan een extra joker geven
-- Voltooien met optionele getuige
-- Beschuldigen en meedoen met 15 seconden wachttijd (reset bij elke meedoener), daarna toegeven of afwijzen
-- Punten volgens het framework, live zichtbaar
-- Uitleg in 3 kaarten en een envelop-ceremonie bij het uitdelen van de missies
-- Onthulling speler voor speler op het scherm van de host (ook op tv), met twee stemrondes: "heeft hij het echt gedaan?" en per afgewezen beschuldiging "raakte die de kern?" (meer ja = alsnog ontmaskerd)
-- Scorebord met titels
-- Speluitleg en 3 uitlegkaarten bij de eerste keer
-- Avond annuleren (host) of tafel verlaten (speler), in de lobby en tijdens het spel; aanmeldingen worden daarna verwijderd
-- Randgevallen: laatkomers, speler verwijderen (gratis wissel voor wie hem als doelwit had), host valt weg (hostrol schuift door), dubbele namen, telefoon leeg (overname met bevestiging van de host), geen reactie op een beschuldiging (host sluit na 2 minuten), pool raakt op (filters versoepelen + melding)
+De server dwingt alle regels en punten af (`supabase/schema.sql`). De app kan de opdracht van een ander niet lezen en geen punten toekennen. Een spel start met minstens 3 spelers; het maximum is 20.
 
-## Testavond
+## Testomgeving
 
-Noem de avond **barry-test-spel**. Er schuiven dan direct 3 nepspelers aan (Anna, Bert, Cees) en bovenin verschijnt een paarse balk *Test · speel als*. Daarmee wissel je op elk moment van perspectief: alles wat je doet (beschuldigen, meedoen, toegeven, voltooien, joker, stemmen) doe je als die speler. Een testavond gebruikt nepmissies, zodat de echte missies geheim blijven.
+Menu › *Testomgeving*, met een pincode. Je speelt dan met nepspelers en nepopdrachten, en wisselt bovenin van speler.
 
-## Installeren: eenmalig
+De pincode staat niet in deze repository. Bekijken of wijzigen kan in de SQL Editor van Supabase:
 
-### 1. Supabase-project
+```sql
+select waarde from geheim.config where sleutel = 'test_pin';
+update geheim.config set waarde = '....' where sleutel = 'test_pin';
+```
 
-1. Maak een gratis project op [supabase.com](https://supabase.com) (regio: Europa, bijv. Frankfurt).
-2. **Anonieme login aanzetten:** Authentication › Sign In / Providers › *Allow anonymous sign-ins* aan.
-3. **Limiet ophogen:** Authentication › Rate Limits › anonieme aanmeldingen per uur naar 100. Standaard is 30 per IP-adres per uur, en aan tafel zit iedereen op dezelfde wifi.
-4. **Database:** SQL Editor › New query › voer na elkaar uit: `supabase/schema.sql` en `supabase/import_van_github.sql`.
-   De laatste regel van de uitkomst is je **beheercode**. Bewaar die (bijv. in je wachtwoordmanager).
-5. **Gegevens voor de app:** Project Settings › API. Kopieer de *Project URL* en de *anon public key* (in nieuwere projecten heet die de *publishable key*; die werkt ook).
+## Wijzigingen live zetten
 
-### 2. App op GitHub Pages
+**App.** Verhoog `VERSIE` in `sw.js` én `APPVERSIE` in `app.js`, en zet de wijziging op `main`. Geopende apps verversen zichzelf op een rustig moment.
 
-1. Maak op GitHub een nieuwe **openbare** repository, bijv. `laat-je-niet-ontdekken`.
-2. Zet de bestanden uit deze map erin (Add file › Upload files, of via git).
-3. Vul in `config.js` de Project URL en de anon key in. De anon key mag openbaar zijn: daarmee kun je de missies niet lezen.
-4. Settings › Pages › Source: *Deploy from a branch*, branch `main`, map `/ (root)`.
-5. Na een minuut staat de app op `https://<jouw-gebruikersnaam>.github.io/laat-je-niet-ontdekken/`.
+**Database.** Pas `supabase/schema.sql` of `supabase/import_van_github.sql` aan en voer de gewijzigde functies uit op Supabase. Doe dat vóórdat de app die ze nodig heeft op `main` komt. Beide bestanden mogen opnieuw worden uitgevoerd.
 
-### 3. Missies importeren (zonder ze te zien)
+**Missies.** Zet een nieuwe `missies.json` met een hogere `versie` op `main`. De GitHub Action *Missies importeren* laadt hem in de database en toont alleen aantallen. Onder in het menu van de app staat welke app- en missieversie je hebt. Met de hand importeren kan met `beheer.html` en de beheercode.
 
-1. Open `https://<jouw-gebruikersnaam>.github.io/laat-je-niet-ontdekken/beheer.html`.
-2. Vul je beheercode in en kies `missies.json`.
-3. De pagina toont alleen aantallen en controles (per thema, categorie, moeilijkheid; of er iets gecodeerd lijkt). Klik op Importeren.
+## Testen
 
-Het bestand mag gewone JSON zijn, of base64; losse velden in base64 worden ook herkend. Een lijst met missies of `{ "missies": [...], "woorden": [...] }`. Missies met `{woord}` worden pas uitgedeeld als er een woordenlijst is meegegeven.
+Nodig: een lokale Postgres (16 of nieuwer, met pgcrypto), Python 3, Node en Playwright. De tests raken de live database nooit.
 
-**Zet `missies.json` nooit in de repository.** Het staat in `.gitignore`. Open in Supabase nooit het schema `geheim`; de teksten zijn daar versleuteld, maar met de sleutel in dezelfde database.
+```bash
+export PGHOST=localhost PGUSER=postgres
+./tests/database.sh                          # lege testdatabase met het echte schema
+(cd tests && python3 -m unittest test_database)   # spelregels en missie-import
+node tests/avond.js                          # hele avond met vier telefoons in een browser
+```
 
-### 4. Installeren op telefoons
+De tests gebruiken nepopdrachten en tonen nooit teksten uit `missies.json`. Wat ze niet dekken: echte telefoons, iPhone en meldingen op een vergrendeld scherm.
 
-- Android (Chrome): open de link › menu › *App installeren*.
-- iPhone (Safari): Deel-knop › *Zet op beginscherm*.
+## Opnieuw installeren
 
-## Voor kerst
+1. Maak een project op [supabase.com](https://supabase.com). Zet bij Authentication *Allow anonymous sign-ins* aan en verhoog de limiet voor anonieme aanmeldingen naar 100 per uur, want aan tafel zit iedereen op dezelfde wifi.
+2. Voer in de SQL Editor eerst `supabase/schema.sql` uit en dan `supabase/import_van_github.sql`. Bewaar de beheercode uit de laatste uitkomst.
+3. Zet de Edge Function `push` erbij voor meldingen.
+4. Vul in `config.js` de Project URL en de anon key in. Die sleutel mag openbaar zijn. In `.github/workflows/missies.yml` staat de Project URL ook.
+5. Zet GitHub Pages aan op `main`, map `/ (root)`.
 
-- Een gratis Supabase-project pauzeert na een week zonder gebruik. Zet het een paar dagen van tevoren weer aan (Dashboard › *Restore project*) en speel een testrondje met 3 telefoons.
-- Een spel kan pas starten met minstens 3 spelers; maximaal 20.
-- Wil je de onthulling op tv: cast het scherm van de host.
+Op de telefoon: Android via het menu van Chrome › *App installeren*, iPhone via Safari › Deel › *Zet op beginscherm*.
 
-## Updates uitrollen
+Een gratis Supabase-project pauzeert na een week zonder gebruik. Controleer het een paar dagen voor een speelavond.
 
-Pas bij een nieuwe versie in `sw.js` de regel `const VERSIE = 'tafelagent-v1'` aan (v2, v3, …), zodat telefoons de nieuwe bestanden ophalen.
-
-## Opbouw
+## Bestanden
 
 | Bestand | Wat |
 | --- | --- |
-| `index.html`, `app.js`, `app.css` | De app (geen build-stap nodig) |
-| `beheer.html` | Missies importeren met de beheercode |
+| `index.html`, `app.js`, `app.css` | De app, zonder build-stap |
 | `config.js` | Supabase-URL en anon key |
-| `sw.js`, `manifest.webmanifest`, `icons/` | Installeerbaar en offline-schil |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Installeren, verversen en meldingen |
+| `missies.json` | De opdrachten |
+| `beheer.html` | Missies met de hand importeren |
+| `supabase/` | Tabellen, beveiliging en alle spelregels als databasefuncties |
+| `tests/` | Tests van database en app |
 | `lib/qrcode.js` | QR-code maken (MIT-licentie, Kazuhiko Arase) |
-| `supabase/schema.sql` | Tabellen, beveiliging (RLS), realtime en alle spelregels als databasefuncties |
-
-Alle spelregels worden op de server afgedwongen: de app kan geen missies van anderen lezen, geen wachttijd overslaan en geen punten zelf toekennen.
