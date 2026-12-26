@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v28';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v29';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -369,7 +369,7 @@ function vSpeluitleg() {
   const stappen = [
     ['Je krijgt een opdracht.', 'Iets kleins wat je aan tafel moet doen of zeggen, zonder dat het opvalt. Houd de strook onder je dossier vast om hem te lezen. Laat je los, dan gaat het dossier weer dicht.'],
     ['Gelukt? Geflikt!', 'Druk op Geflikt! en tik aan wie het zagen gebeuren. Je krijgt meteen een nieuwe opdracht. Hoe sneller je er een flikt, hoe meer hij oplevert.'],
-    ['Zie je iemand bezig?', 'Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet. Zag jij het ook? Druk dan op Ik zag het ook! als de melding binnenkomt.'],
+    ['Zie je iemand bezig?', 'Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet. Het spel ligt dan stil: bij iedereen gaat de zoemer en opent een groot scherm. Zag jij het ook? Druk op Ik zag het ook! Pas na de uitslag kan er weer iemand betrapt worden.'],
     ['Betrapt? Eerlijk zijn.', 'Wie betrapt wordt, kiest zelf: Je hebt me! of Mooi niet!. Had de ander gelijk, dan kost het je 5 punten. Na een minuut krijg je een nieuwe opdracht en speel je gewoon verder.'],
     ['Na 45 minuten: de onthulling.', 'Alle dossiers gaan open. Iedereen ziet alle opdrachten, wie wie betrapte en elke keer dat iemand Mooi niet! zei. Wie loog, wordt alsnog gepakt.'],
   ];
@@ -395,7 +395,7 @@ function vSpeluitleg() {
       <p>Elke opdracht is evenveel waard. Wat telt is hoe snel je hem flikt, gerekend vanaf het moment dat je hem kreeg.</p>
       ${staffelHtml()}
       ${betrapTabel(ALLEPUNTEN)}
-      <p>Tijdens een betrapping staat ieders klok stil. Een lange discussie kost je dus geen punten.</p>
+      <p>Tijdens een betrapping staat ieders opdrachtklok stil. Een lange discussie kost je dus geen punten. De 45 minuten van het spel lopen wel door.</p>
       <p>Zei iemand Mooi niet! terwijl het wel klopte? Bij de onthulling wordt dat rechtgezet: wie betrapte of meedeed, krijgt alsnog de punten alsof het meteen goed was gegaan.</p>
       <h2>Niet toegestaan</h2>
       <div class="verboden">${DOE_VERBODEN.map(([w, r]) => `<div><b>${w}</b><span>${r}</span></div>`).join('')}</div>
@@ -432,17 +432,21 @@ function vOpstart() {
     inhoud = profielKiezer();
   } else if (w === 'geluid') {
     if (!geluidAan()) ls.set('geluid', 'aan');   // W25: in het opstartscherm staat het geluid altijd aan
-    kop = 'Kies je zoemer'; tekst = 'Roept iemand <b>Betrapt!</b>, dan gaat bij iedereen aan tafel de zoemer af, elk met zijn eigen geluid. Zet het volume van je telefoon flink hoger: dat kan de app niet zelf.';
-    inhoud = `<span class="label" style="margin-top:6px">Tik om te horen en te kiezen</span>${zoemerKeuze()}`;
+    kop = 'Kies je zoemer'; tekst = 'Roept iemand <b>Betrapt!</b>, dan gaat bij iedereen aan tafel de zoemer af, elk met zijn eigen geluid. Je hebt er altijd één.';
+    inhoud = `<span class="label" style="margin-top:6px">Tik om te horen en te kiezen</span>${zoemerKeuze()}
+      <div class="oz-tip"><span><b>Zet het volume van je telefoon flink hoger.</b> Dat kan de app niet zelf.</span></div>`;
   } else if (w === 'meldingen') {
     const st = pushKan() ? Notification.permission : 'kan_niet', aan = meldingenAan();
-    kop = 'Meldingen'; tekst = 'Ben je betrapt terwijl je telefoon in je zak zit? Dan krijg je een melding die blijft staan tot je erop tikt, en die elke 15 seconden terugkomt.';
+    kop = 'Meldingen'; tekst = 'Betrapt met je telefoon in je zak? Dan krijg je een melding die blijft staan en elke 15 seconden terugkomt, tot je erop tikt.';
     inhoud = aan ? `<div class="oz-status ok">${I.vink}<span><b>Meldingen staan aan.</b> Je mist niks.</span></div>`
-      : st === 'kan_niet' ? `<div class="oz-status">${I.bel}<span><b>Kan hier niet.</b> Op een iPhone werkt het alleen als Betrapt! op je beginscherm staat (Deel › Zet op beginscherm).</span></div>`
-      : st === 'denied' ? `<div class="oz-status">${I.belUit}<span><b>Geblokkeerd.</b> Zet ze aan via de instellingen van je telefoon › Apps › Betrapt! (of je browser) › Meldingen.</span></div>`
+      : st === 'kan_niet' ? `<div class="oz-status">${I.bel}<span><b>Kan hier nog niet.</b> Zet Betrapt! eerst op je beginscherm: Deel › Zet op beginscherm.</span></div>`
+      : st === 'denied' ? `<div class="oz-status">${I.belUit}<span><b>Geblokkeerd.</b> Zet ze aan via Instellingen › Apps › Betrapt! (of je browser) › Meldingen.</span></div>`
       : `<button class="btn groen-rand" data-a="opstart-meldingen">${I.bel}Meldingen toestaan</button>`;
-    inhoud += `<div class="oz-tip"><b>Op Android: maak er een pop-up van</b><span>Houd een melding van Betrapt! ingedrukt › Instellingen (tandwiel) › zet <i>Pop-up</i> of <i>Belangrijk</i> aan, en kies geluid en trillen. Vind je hem niet: Instellingen › Apps › Betrapt! (of Chrome) › Meldingen.</span></div>
-      <div class="oz-tip"><b>Geluid</b><span>Staat de app open (ook op de achtergrond), dan speelt Betrapt! zelf het geluid af, ook als je meldingsgeluiden uit staan. Is de app helemaal dicht, dan hoor je alleen het meldingsgeluid van je telefoon. Dat kan een webapp niet anders.</span></div>`;
+    inhoud += `<section class="oz-popup"><h2>Op Android: maak er een pop-up van</h2>
+        <div class="oz-voorbeeld" role="img" aria-label="Voorbeeld van een melding: Je bent betrapt! Tik om te reageren."><span class="oz-vb-ico">${I.bel}</span><span class="oz-vb-t"><b>Je bent betrapt!</b><span>Tik om te reageren</span></span><small>nu</small></div>
+        <ol>${['Houd een melding van Betrapt! <b>ingedrukt</b>.', 'Tik op het <b>tandwiel</b> of op Instellingen.', 'Zet <b>Pop-up</b> of <b>Belangrijk</b> aan, met geluid en trillen.'].map((t, i) => `<li><span class="nr">${i + 1}</span><span>${t}</span></li>`).join('')}</ol>
+        <small>Nog geen melding gehad? Ga naar Instellingen › Apps › Betrapt! (of Chrome) › Meldingen.</small></section>
+      <p class="oz-noot"><b>Hoor je de zoemer altijd?</b> Als de app open is wel, ook op de achtergrond. Is hij helemaal dicht, dan hoor je alleen het meldingsgeluid van je telefoon.</p>`;
   } else {
     const mijn = ls.get('beperkingen', []) || [];
     kop = 'Waar moeten we rekening mee houden?'; tekst = 'Vink aan wat voor jou geldt. Je krijgt dan geen opdrachten die daar niet bij passen, en niemand krijgt een opdracht waarbij dat met jou moet. Alleen jij ziet dit.';
@@ -479,6 +483,7 @@ function startScherm() {
 }
 // D13: beperkingen (W15), alleen voor jou; onthouden op deze telefoon
 const BEPERKINGEN = [['eten', 'Ik eet niet mee', 'Geen opdrachten met eten.'], ['drinken', 'Ik heb geen drankje', 'Geen opdrachten met je glas.'],
+  ['vlees', 'Ik eet geen vlees', 'Geen opdrachten met vlees.'], ['vis', 'Ik eet geen vis', 'Geen opdrachten met vis.'],
   ['reiken', 'Reiken of spullen verplaatsen lukt me niet goed', 'Niets over tafel aangeven, schuiven of bij iemand neerleggen.'],
   ['bord', 'Liever niemand aan mijn bord', 'Anderen krijgen geen opdracht waarbij ze aan jouw eten komen.']];
 function vProfiel(start) {
@@ -606,7 +611,7 @@ function vUitleg() {
         <div><span class="i">M</span><span>Mehmet</span><span class="k1">Betrapt!</span></div></div>
         <div class="twee" style="position:relative"><span class="btn klein toegeven" style="height:38px;font-size:13px">Je hebt me!</span><span class="btn klein licht-knop" style="height:38px;font-size:13px">Mooi niet!</span><span class="nr" style="position:absolute;right:-6px;top:-8px">3</span></div></div>
       <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Zie je iemand bezig?</b> Druk onder zijn naam op Betrapt! en zeg hardop wat je denkt dat hij doet.</span></li>
-        <li><span class="nr">2</span><span><b>Het spel ligt stil.</b> Bij iedereen gaat de zoemer en opent een groot scherm. Zag jij het ook? Druk op Ik zag het ook!</span></li>
+        <li><span class="nr">2</span><span><b>Het spel ligt stil.</b> Bij iedereen gaat de zoemer en opent een groot scherm. Zag jij het ook? Druk op Ik zag het ook! Tot de uitslag kan niemand een ander betrappen.</span></li>
         <li><span class="nr">3</span><span><b>De verdachte kiest.</b> Je hebt me! kost hem 5 punten, en na een minuut krijgt hij een nieuwe opdracht. Mooi niet! betekent: gewoon doorspelen.</span></li></ol>
       <p class="uitleg-p klein">De kern raden is genoeg, het hoeft niet woord voor woord. En liegen loont niet: bij de onthulling komt het uit en wordt het rechtgezet.</p>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: punten</button>`;
@@ -1588,11 +1593,11 @@ async function verwerkOpname(blob) {
 function stopOpname() { try { if (REC?.mr.state === 'recording') REC.mr.stop(); } catch {} }
 function zoemerKeuze() {
   const zn = zoemerNr(), eigen = !!ls.get('zoemer.eigen');
-  return `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}">${esc(n)}</button>`).join('')}
+  return `<div class="mn-zoemers" role="radiogroup" aria-label="Kies je zoemer">${ZOEMERS.map(([n], i) => `<button class="zm ${i === zn ? 'aan' : ''}" role="radio" aria-checked="${i === zn}" data-a="zoemer-kies" data-i="${i}"><span class="zm-speel" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg></span><span>${esc(n)}</span>${i === zn ? `<span class="zm-vink">${I.vink}</span>` : ''}</button>`).join('')}
       ${eigen ? `<button class="zm zm-eigen ${zn === EIGEN ? 'aan' : ''}" role="radio" aria-checked="${zn === EIGEN}" data-a="zoemer-kies" data-i="${EIGEN}">${I.mic}Mijn eigen geluid</button>` : ''}</div>
     <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-tijd" data-opname="${REC.start}">0:00</span></button>`
       : `<button class="opn-knop" data-a="opname-start"><span class="opn-dot"></span><b>${eigen ? 'Opnieuw opnemen' : 'Zelf een zoemer opnemen'}</b></button>${eigen ? '<button class="opn-wis" data-a="opname-wis">Wissen</button>' : ''}`}
-      <small>Stilte aan het begin en eind gaat eraf. Je geluid blijft op deze telefoon.</small></div>`;
+      <small>Je geluid klinkt precies zo lang als je het opneemt. Stilte aan het begin en eind gaat eraf. Het blijft op deze telefoon.</small></div>`;
 }
 // Ontgrendel het geluid bij elke tik (iPhone/Chrome spelen pas na een aanraking)
 document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) { const c = audio(); if (c && zoemerNr() === EIGEN) eigenBuffer(c).catch(() => {}); } }, { capture: true, passive: true });

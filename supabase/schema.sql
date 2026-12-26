@@ -27,7 +27,10 @@ insert into geheim.config values ('sleutel', encode(extensions.gen_random_bytes(
   on conflict do nothing;
 insert into geheim.config values ('beheer_token', encode(extensions.gen_random_bytes(9), 'hex'))
   on conflict do nothing;
-insert into geheim.config values ('test_pin', '1994') on conflict do nothing;  -- pincode testomgeving
+-- Pincode van de testomgeving: willekeurig en alleen in de database (deze repo is openbaar).
+-- Bekijken of wijzigen: SQL Editor, geheim.config, sleutel 'test_pin' (4 cijfers).
+insert into geheim.config values ('test_pin', lpad((('x' || encode(extensions.gen_random_bytes(4), 'hex'))::bit(32)::bigint % 10000)::text, 4, '0'))
+  on conflict do nothing;
 
 create table if not exists geheim.missies (
   id            text primary key,
@@ -353,11 +356,12 @@ create or replace function geheim.laatste10(p_sessie uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce((select gestart_op <= now() - interval '35 minutes' from public.sessies where id = p_sessie), false)
 $$;
--- Past een opdracht bij iemands beperkingen? (eten, drinken, reiken, bord)
+-- Past een opdracht bij iemands beperkingen? (eten, drinken, reiken, bord, vlees, vis)
 create or replace function geheim.past(p_bep text[], p_vereist text[], p_beperking text[]) returns boolean
 language sql immutable set search_path = public as $$
   select not (('eten' = any(p_bep) and 'eten' = any(p_vereist)) or ('drinken' = any(p_bep) and 'drinken' = any(p_vereist))
-           or ('reiken' = any(p_bep) and 'reiken' = any(p_beperking)) or ('bord' = any(p_bep) and 'bord-doelwit' = any(p_beperking)))
+           or ('reiken' = any(p_bep) and 'reiken' = any(p_beperking)) or ('bord' = any(p_bep) and 'bord-doelwit' = any(p_beperking))
+           or ('vlees' = any(p_bep) and 'vlees' = any(p_beperking)) or ('vis' = any(p_bep) and 'vis' = any(p_beperking)))
 $$;
 create or replace function geheim.bep(p_speler uuid) returns text[]
 language sql stable security definer set search_path = public as $$
@@ -1437,7 +1441,7 @@ declare v public.spelers;
 begin
   v := geheim.echte_ik(p_sessie);
   insert into public.profielen (speler_id, beperkingen)
-  values (v.id, array(select distinct x from unnest(coalesce(p_beperkingen, '{}')) x where x in ('eten', 'drinken', 'reiken', 'bord')))
+  values (v.id, array(select distinct x from unnest(coalesce(p_beperkingen, '{}')) x where x in ('eten', 'drinken', 'reiken', 'bord', 'vlees', 'vis')))
   on conflict (speler_id) do update set beperkingen = excluded.beperkingen;
 end $$;
 

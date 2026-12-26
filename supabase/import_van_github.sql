@@ -36,13 +36,22 @@ create or replace function geheim.ontxor(p_data text, p_sleutel text) returns te
 language plpgsql immutable set search_path = public as $$
 declare b bytea := decode(regexp_replace(p_data, '\s', '', 'g'), 'base64');
         k bytea := convert_to(p_sleutel, 'UTF8');
-        n int := length(b); kl int := length(k); i int;
+        n int := length(b); kl int := length(k);
+        blok constant int := 1024;
+        delen bytea[] := '{}'; d bytea; o int := 0; i int;
 begin
-  -- byte voor byte op een lokale variabele (snel; geen herhaald uitpakken)
-  for i in 0 .. n - 1 loop
-    b := set_byte(b, i, get_byte(b, i) # get_byte(k, i % kl));
+  -- In kleine blokken: set_byte kopieert elke keer de hele waarde. Op het hele bestand
+  -- tegelijk groeit de tijd kwadratisch en haalt de import de tijdslimiet van 3 s niet.
+  while o < n loop
+    d := substr(b, o + 1, blok);
+    for i in 0 .. length(d) - 1 loop
+      d := set_byte(d, i, get_byte(d, i) # get_byte(k, (o + i) % kl));
+    end loop;
+    delen := delen || d;
+    o := o + blok;
   end loop;
-  return convert_from(b, 'UTF8');
+  return convert_from((select coalesce(string_agg(x, ''::bytea order by nr), ''::bytea)
+                         from unnest(delen) with ordinality u(x, nr)), 'UTF8');
 end $$;
 
 create or replace function geheim.importeer_tekst(p_inhoud text) returns json
