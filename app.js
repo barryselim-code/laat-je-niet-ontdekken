@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v25';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v26';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -1570,12 +1570,7 @@ async function verwerkOpname(blob) {
     // D18: gemiddeld stiller dan −20 dB (na gelijktrekken) = vooral tikjes of geruis: dan Sirene
     let som = 0; for (let i = 0; i < uit.length; i++) som += (uit[i] * g) ** 2;
     if (Math.sqrt(som / uit.length) < 0.1) return 'te_stil';
-    // D18: korter dan 2 s? dan herhalen (met een korte pauze) tot hij 2 s duurt
-    if (uit.length < sr * 2) {
-      const stuk = Array.from(uit), pauze = new Array(Math.round(sr * 0.12)).fill(0), lang = [];
-      while (lang.length < sr * 2) lang.push(...stuk, ...pauze);
-      uit = Float32Array.from(lang.slice(0, Math.max(sr * 2, stuk.length)));
-    }
+    // De opname blijft zo lang of kort als hij is (niet herhalen)
     const fade = Math.min(200, uit.length >> 2);
     const dv = new DataView(new ArrayBuffer(44 + uit.length * 2)), w = (o, t) => { for (let i = 0; i < t.length; i++) dv.setUint8(o + i, t.charCodeAt(i)); };
     w(0, 'RIFF'); dv.setUint32(4, 36 + uit.length * 2, true); w(8, 'WAVEfmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
@@ -1592,7 +1587,7 @@ function zoemerKeuze() {
       ${eigen ? `<button class="zm zm-eigen ${zn === EIGEN ? 'aan' : ''}" role="radio" aria-checked="${zn === EIGEN}" data-a="zoemer-kies" data-i="${EIGEN}">${I.mic}Mijn eigen geluid</button>` : ''}</div>
     <div class="opname">${REC ? `<button class="opn-knop neemt" data-a="opname-stop"><span class="opn-dot"></span><b>Neemt op… tik om te stoppen</b><span class="opn-tijd" data-opname="${REC.start}">0:00</span></button>`
       : `<button class="opn-knop" data-a="opname-start"><span class="opn-dot"></span><b>${eigen ? 'Opnieuw opnemen' : 'Zelf een zoemer opnemen'}</b></button>${eigen ? '<button class="opn-wis" data-a="opname-wis">Wissen</button>' : ''}`}
-      <small>Stilte aan het begin en eind gaat eraf; korter dan 2 seconden wordt herhaald. Je geluid blijft op deze telefoon.</small></div>`;
+      <small>Stilte aan het begin en eind gaat eraf. Je geluid blijft op deze telefoon.</small></div>`;
 }
 // Ontgrendel het geluid bij elke tik (iPhone/Chrome spelen pas na een aanraking)
 document.addEventListener('pointerdown', () => { if (geluidAan() && (!AC || AC.state !== 'running')) { const c = audio(); if (c && zoemerNr() === EIGEN) eigenBuffer(c).catch(() => {}); } }, { capture: true, passive: true });
