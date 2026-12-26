@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v31';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v32';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -384,10 +384,11 @@ function vSpeluitleg() {
       <ol class="stappen">${stappen.map(([k, t], i) => `<li><span class="nr">${i + 1}</span><span><b>${k}</b> ${t}</span></li>`).join('')}</ol>
       <h2>Wanneer ben je echt betrapt?</h2>
       <p>Als iemand de kern van je opdracht raadt. Het hoeft niet woord voor woord te kloppen.</p>
+      <p>Net op Geflikt! gedrukt? Dan is die opdracht meteen veilig. Roept iemand daarna Betrapt!, dan gaat het om je nieuwe opdracht. Bedoelen ze de vorige, kies dan Mooi niet!</p>
       <div class="vb"><span>Opdracht: “Leg mes en vork omgewisseld tot het eerste gerecht op je bord ligt.”</span><span>Iemand zegt: “Jouw vork ligt aan de verkeerde kant!” Dan ben je betrapt.</span></div>
       <h2>Lukt je opdracht niet?</h2>
       <p><b>Kan niet.</b> Staat wat je nodig hebt niet op tafel, is het moment voorbij of past de opdracht niet bij je profiel? Druk op Kan niet en kies waarom. Je krijgt meteen een andere, en dat kost niks. Niemand krijgt er een melding van. Bij de onthulling ziet de host je reden. Vindt hij hem onzin, dan kost het je 3 punten.</p>
-      <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. De eerste wissel is gratis, daarna kost elke wissel 1 punt. Krijg je een nieuwe opdracht na Geflikt!, na betrapt of na Kan niet? Dan is je eerste wissel weer gratis. Een opdracht die je door wisselen kreeg, telt niet als nieuw.</p>
+      <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. De eerste wissel is gratis, daarna kost elke wissel 1 punt. Krijg je een nieuwe opdracht na Geflikt!, na betrapt of na Kan niet? Dan is je eerste wissel weer gratis. Een opdracht die je door wisselen kreeg, telt niet als nieuw. Bij de onthulling ziet iedereen ook welke opdrachten je hebt gewisseld.</p>
       <p>Loopt er net een betrapping tegen jou? Dan kun je niet wisselen. Eerst kiezen: Je hebt me! of Mooi niet!.</p>
       <h2>De laatste 10 minuten</h2>
       <p>Zie je de timer rood worden? Dan zijn de laatste 10 minuten begonnen. Er komen geen nieuwe opdrachten meer bij en wisselen kan niet meer. Een opdracht die aan het eind nog openstaat kost 3 punten. Flik hem dus nog snel, of druk op Kan niet als hij echt niet lukt. Betrappen kan tot de laatste seconde.</p>
@@ -833,12 +834,14 @@ function vOverlay() {
   const nieuw = vOverlay.laatste !== b.id; vOverlay.laatste = b.id;
   const d = deelnemers(b.id), namen = d.map((x) => naam(x.speler_id));
   const lang = (nu() - new Date(b.laatste_meedoen).getTime()) / 1000 > HOST_SLUIT;
+  // Kort na Geflikt! denkt de tafel vaak nog aan de vorige opdracht; die is veilig (besluit Barry 26 dec)
+  const netNieuw = S.missie?.laatste?.uitkomst === 'geflikt' && new Date(b.aangemaakt) - new Date(S.missie.laatste.op) < 180000;
   const kies = S.bevestig?.id === b.id ? S.bevestig.val : null, ja = kies === 'ja';
   return `<div class="accused ${nieuw ? 'anim' : ''}" role="alertdialog" aria-modal="true" aria-labelledby="acc-t"><div class="inner">
     <span class="acc-titel">Betrapt?!</span><h2 id="acc-t">${esc(namenLijst(namen))} ${namen.length > 1 ? 'denken dat ze je hebben' : `denkt dat ${vnw(S.spelers.find((x) => x.naam === namen[0])).hij} je heeft`}</h2>
-    <div class="acc-dossier"><div class="acc-inhoud"><span class="ds-lbl">JOUW OPDRACHT</span><p class="tekst">${esc(S.missie?.tekst || '')}</p><span class="balk" style="width:92%"></span><span class="balk" style="width:78%"></span><span class="balk" style="width:56%"></span></div>
+    <div class="acc-dossier"><div class="acc-inhoud"><span class="ds-lbl">${netNieuw ? 'JE NIEUWE OPDRACHT' : 'JOUW OPDRACHT'}</span><p class="tekst">${esc(S.missie?.tekst || '')}</p><span class="balk" style="width:92%"></span><span class="balk" style="width:78%"></span><span class="balk" style="width:56%"></span></div>
       <div class="check-missie" id="checkmissie" role="button" tabindex="0" aria-label="Houd vast om je opdracht te checken"><span class="dicht-t">${I.hand}Houd hier vast om je opdracht te checken</span><span class="open-t">${I.hand}Je houdt vast · loslaten = dicht</span></div></div>
-    <div class="acc-vraag"><b>Raakt hun vermoeden de kern van je opdracht?</b><span>Letterlijk hoeft niet. Bij de onthulling ziet iedereen wat je koos.</span></div>
+    <div class="acc-vraag"><b>Raakt hun vermoeden de kern van je opdracht?</b><span>${netNieuw ? '<strong class="acc-veilig">Bedoelen ze je vorige opdracht? Die is al Geflikt! en dus veilig. Kies dan Mooi niet!</strong> ' : ''}Letterlijk hoeft niet. Bij de onthulling ziet iedereen wat je koos.</span></div>
     ${lang ? '<p style="color:var(--goud)">Iedereen wacht op jou. Kies nu.</p>' : ''}
     <div class="groei"></div>
     <span class="acc-tril">Je telefoon trilt elke 15 seconden tot je kiest</span>
@@ -848,7 +851,7 @@ function vOverlay() {
   ${kies ? `<div class="bev-scrim"><div class="bev-sheet" role="dialog" aria-label="Weet je het zeker?">
     <span class="bev-stempel ${ja ? 'rood' : ''}">${ja ? 'JE HEBT ME!' : 'MOOI NIET!'}</span>
     <b>${ja ? 'Weet je zeker dat ze je hebben?' : 'Weet je zeker dat ze ernaast zitten?'}</b>
-    <span>${ja ? 'Dat kost je 5 punten en deze opdracht telt niet. Over een minuut krijg je een nieuwe. Betrappen kan intussen gewoon.' : `Dan speel je gewoon door. Klopte het toch, dan kost het je 5 punten en krijgen ${esc(namen[0] || 'zij')}${namen.length > 1 ? ' en de rest' : ''} hun punten alsnog.`}</span>
+    <span>${ja && netNieuw ? 'Kies dit alleen als het om je nieuwe opdracht gaat. ' : ''}${ja ? 'Dat kost je 5 punten en deze opdracht telt niet. Over een minuut krijg je een nieuwe. Betrappen kan intussen gewoon.' : `Dan speel je gewoon door. Klopte het toch, dan kost het je 5 punten en krijgen ${esc(namen[0] || 'zij')}${namen.length > 1 ? ' en de rest' : ''} hun punten alsnog.`}</span>
     <button class="btn ${ja ? 'toegeven' : 'licht-knop'} groot" data-a="reageer" data-id="${b.id}" data-val="${kies}">${ja ? 'Ja, ze hebben me' : 'Ja, mooi niet!'}</button>
     <button class="btn klein" data-a="kies-terug">Nee, terug</button></div></div>` : ''}</div>`;
 }
@@ -912,12 +915,13 @@ function huidig() {
   const k = Math.max(1, data?.opdrachten?.length || 0);
   return { id, data, stap: s.onthul_stap, n: s.onthul_volgorde?.length || 0, i: s.onthul_index, j: Math.min(s.onthul_opdracht || 0, k - 1), k, rij: k > 1 && (s.onthul_opdracht || 0) >= k };
 }
-const STEMPELS = { geflikt: 'GEFLIKT', betrapt: 'BETRAPT', gelogen: 'GELOGEN', kan_niet: 'KAN NIET', niet_af: 'NIET AF' };
+const STEMPELS = { geflikt: 'GEFLIKT', betrapt: 'BETRAPT', gelogen: 'GELOGEN', kan_niet: 'KAN NIET', niet_af: 'NIET AF', gewisseld: 'GEWISSELD' };
 const ongezien = (o) => o.uitkomst === 'geflikt' && !(o.afgewezen || []).length;
 function status(o) {
   if (o.uitkomst === 'geflikt') return ['good', ongezien(o) ? 'Ongezien' : 'Geflikt'];
   if (o.uitkomst === 'kan_niet') return ['meh', 'Kan niet'];
   if (o.uitkomst === 'niet_af') return ['meh', 'Niet af'];
+  if (o.uitkomst === 'gewisseld') return ['meh', 'Gewisseld'];
   return ['bad', o.uitkomst === 'gelogen' ? 'Gelogen' : 'Betrapt'];
 }
 // Welke stemvraag hoort bij de huidige stap? null = geen stemming.
@@ -928,7 +932,7 @@ function revealAnim() {
 const REDEN = { ontbreekt: 'Er ontbreekt iets', kan_niet: 'Kan niet (meer)', beperking: 'Past niet bij mijn beperking' };
 // D19: dossiers op een stapel. Alle dossiers van een speler staan al in de pagina; een klik verandert alleen
 // transform en opacity (eerst in de oude stand getekend, dan in het volgende beeld naar de nieuwe stand).
-const STEMPELKLEUR2 = { GEFLIKT: '#2F7D52', ONGEZIEN: '#2F4F9A', BETRAPT: '#C2372C', GELOGEN: '#8E1C6B', 'KAN NIET': '#6B5A4E', 'NIET AF': '#8A7B62' };
+const STEMPELKLEUR2 = { GEFLIKT: '#2F7D52', ONGEZIEN: '#2F4F9A', BETRAPT: '#C2372C', GELOGEN: '#8E1C6B', 'KAN NIET': '#6B5A4E', 'NIET AF': '#8A7B62', GEWISSELD: '#A8651E' };
 function stapelStand(idx, j, rij) {
   if (rij) return { t: 'none', o: 1, z: 10 + idx, st: true };
   if (idx < j) return { t: 'translate(120vw, 60px) rotate(16deg)', o: 0, z: 100 - idx, st: true };
@@ -940,18 +944,19 @@ function dossierWie(o, data) {
   if (o.uitkomst === 'betrapt') { const b = o.betrapt || {}, ook = (b.punten || []).filter((x) => x.rol !== 'eerste').map((x) => x.naam); return `${b.eerste || 'Iemand'} betrapte ${data.naam}${ook.length ? `, ${namenLijst(ook)} zag${ook.length > 1 ? 'en' : ''} het ook` : ''}.`; }
   if (o.uitkomst === 'gelogen') { const a = (o.afgewezen || []).find((x) => x.toch_raak) || {}, e = (a.punten || []).find((x) => x.rol === 'eerste')?.naam || 'Iemand'; return `${e} betrapte ${data.naam}. ${data.naam} zei Mooi niet!`; }
   if (o.uitkomst === 'kan_niet') return `Reden: ${(REDEN[o.reden] || o.reden || '?').toLowerCase()}.`;
+  if (o.uitkomst === 'gewisseld') return `${data.naam} koos een andere opdracht.`;
   return 'Liep nog toen de tijd om was.';
 }
 function dossierUitleg(o) {
   return o.uitkomst === 'geflikt' ? `na ${o.minuten} min` : o.uitkomst === 'betrapt' ? 'betrapt' : o.uitkomst === 'gelogen' ? 'rechtgezet'
-    : o.uitkomst === 'kan_niet' ? (o.oordeel === 'onterecht' ? 'onterecht' : 'host beslist') : 'niet af';
+    : o.uitkomst === 'kan_niet' ? (o.oordeel === 'onterecht' ? 'onterecht' : 'host beslist') : o.uitkomst === 'gewisseld' ? (o.punten ? 'wissel kostte 1 punt' : 'gratis wissel') : 'niet af';
 }
 function vStapel(data, j, rij) {
   const ops = data.opdrachten || [], vorig = vStapel.stand?.id === data.speler_id ? vStapel.stand : { j, rij };
   const tot = ops.reduce((t, o) => t + (o.punten || 0), 0);
   const kaarten = ops.map((o, idx) => {
     const st = stapelStand(idx, vorig.j, vorig.rij), naamSt = o.uitkomst === 'geflikt' && ongezien(o) ? 'ONGEZIEN' : STEMPELS[o.uitkomst];
-    const tijdRegel = o.uitkomst === 'geflikt' ? `${tijd(o.toegewezen_op)} → ${tijd(o.afgerond_op)}` : o.uitkomst === 'niet_af' ? `${tijd(o.toegewezen_op)} → einde` : tijd(o.afgerond_op || o.toegewezen_op);
+    const tijdRegel = ['geflikt', 'gewisseld'].includes(o.uitkomst) ? `${tijd(o.toegewezen_op)} → ${tijd(o.afgerond_op)}` : o.uitkomst === 'niet_af' ? `${tijd(o.toegewezen_op)} → einde` : tijd(o.afgerond_op || o.toegewezen_op);
     return `<div class="sd ${st.st ? 'st-aan' : ''}" data-idx="${idx}" style="transform:${st.t};opacity:${st.o};z-index:${st.z}" aria-hidden="${!rij && idx !== j}">
       <div class="sd-kop typ"><span>DOSSIER ${dossierNr(data.speler_id, idx + 1)}</span><span>${tijdRegel}</span></div>
       <p class="sd-tekst typ">${esc(o.tekst)}</p>
@@ -1005,6 +1010,8 @@ function vOnthullingInhoud(groot) {
     kaarten.push(`<div class="ont-kaart kan-niet"><span class="k">Kan niet</span><span class="h">“${esc(REDEN[o.reden] || o.reden || '?')}”</span>
       ${host ? `<span class="o">Host beslist: was dit terecht?</span><div class="twee kn-oordeel"><button class="btn klein ${o.oordeel !== 'onterecht' ? 'fk' : 'fk-rand'}" data-a="kan-niet-oordeel" data-id="${o.id}" data-val="terecht">Terecht · 0</button><button class="btn klein ${o.oordeel === 'onterecht' ? 'fk' : 'fk-rand'}" data-a="kan-niet-oordeel" data-id="${o.id}" data-val="onterecht">Onterecht · −3</button></div><span class="o klein">Alleen de host tikt. Er wordt niet gestemd.</span>`
         : `<span class="o">${o.oordeel === 'onterecht' ? 'De host vond het onterecht: −3' : 'De host beslist of dit terecht was.'}</span>`}</div>`);
+  } else if (st === 'gewisseld') {
+    kaarten.push(`<div class="ont-kaart"><span class="k">Andere opdracht</span><span class="h">${esc(data.naam)} sloeg deze over</span><div class="ok-rijen">${rij(data.naam, o.punten ? 'betaalde wissel' : 'gratis wissel', o.punten)}</div></div>`);
   } else if (st === 'niet_af') {
     kaarten.push(`<div class="ont-kaart"><span class="k">Niet af</span><span class="h">De tijd was om</span><div class="ok-rijen">${rij(data.naam, 'opdracht open', -3)}</div></div>`);
   }
