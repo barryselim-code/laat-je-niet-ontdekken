@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v29';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v30';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -387,7 +387,7 @@ function vSpeluitleg() {
       <div class="vb"><span>Opdracht: “Leg mes en vork omgewisseld tot het eerste gerecht op je bord ligt.”</span><span>Iemand zegt: “Jouw vork ligt aan de verkeerde kant!” Dan ben je betrapt.</span></div>
       <h2>Lukt je opdracht niet?</h2>
       <p><b>Kan niet.</b> Staat wat je nodig hebt niet op tafel, is het moment voorbij of past de opdracht niet bij je profiel? Druk op Kan niet en kies waarom. Je krijgt meteen een andere, en dat kost niks. Niemand krijgt er een melding van. Bij de onthulling ziet de host je reden. Vindt hij hem onzin, dan kost het je 3 punten.</p>
-      <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. De eerste keer van de avond is gratis, daarna kost elke wissel 1 punt.</p>
+      <p><b>Andere opdracht.</b> Heb je gewoon geen zin in deze? Wissel hem. Bij elke nieuwe opdracht is de eerste wissel gratis, daarna kost elke wissel 1 punt. Na Geflikt!, Kan niet of een betrapping begint dat opnieuw.</p>
       <p>Loopt er net een betrapping tegen jou? Dan kun je niet wisselen. Eerst kiezen: Je hebt me! of Mooi niet!.</p>
       <h2>De laatste 10 minuten</h2>
       <p>Zie je de timer rood worden? Dan zijn de laatste 10 minuten begonnen. Er komen geen nieuwe opdrachten meer bij en wisselen kan niet meer. Een opdracht die aan het eind nog openstaat kost 3 punten. Flik hem dus nog snel, of druk op Kan niet als hij echt niet lukt. Betrappen kan tot de laatste seconde.</p>
@@ -601,7 +601,7 @@ function vUitleg() {
       <ol class="punten-lijst"><li><span class="nr">1</span><span><b>Lezen.</b> Houd de strook onder je dossier vast. Je opdracht staat erboven, zolang je vasthoudt.</span></li>
         <li><span class="nr">2</span><span><b>Gelukt?</b> Druk op Geflikt! en tik aan wie erbij waren. Je krijgt meteen een nieuwe.</span></li>
         <li><span class="nr">3</span><span><b>Lukt echt niet?</b> Druk op Kan niet en kies waarom. Dat kost niks.</span></li>
-        <li><span class="nr">4</span><span><b>Geen zin in deze?</b> Wissel hem. De eerste keer is gratis, daarna kost het 1 punt.</span></li></ol>`;
+        <li><span class="nr">4</span><span><b>Geen zin in deze?</b> Wissel hem. Bij elke nieuwe opdracht is de eerste keer gratis, daarna kost het 1 punt.</span></li></ol>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: betrappen</button>`;
   } else if (i === 2) {
     inhoud = `${kicker}${h1('Iemand betrappen')}
@@ -621,7 +621,7 @@ function vUitleg() {
       ${staffelHtml()}
       <b class="uitleg-sub">Betrappen en betrapt worden</b>
       ${betrapTabel()}
-      <p class="uitleg-p klein">Andere opdracht: 1× gratis, daarna −1. Kan niet: gratis, tenzij de host je reden bij de onthulling onzin vindt (−3). Mooi niet! gezegd terwijl het klopte? Dat kost je 5.</p>`;
+      <p class="uitleg-p klein">Andere opdracht: bij elke nieuwe opdracht 1× gratis, daarna −1. Kan niet: gratis, tenzij de host je reden bij de onthulling onzin vindt (−3). Mooi niet! gezegd terwijl het klopte? Dat kost je 5.</p>`;
     knop = `<button class="btn rood" data-a="uitleg-volgende">Volgende: wat niet mag</button>`;
   } else {
     const kort = [['Nep doen', 'Expres iets geks doen om de rest op een dwaalspoor te zetten.'], ['Op elkaars scherm kijken', 'Je opdracht is alleen voor jou.'],
@@ -759,7 +759,7 @@ function vMissieTab() {
       <div class="klaar-blok"><b>Dit was je laatste opdracht</b><span>In de laatste 10 minuten komen er geen nieuwe meer bij. Betrappen kan nog tot het eind.</span></div>`;
   } else {
     const l10 = laatste10();
-    const jsub = m.joker_gratis ? '1× gratis, daarna −1' : '<span class="rood">kost 1 punt</span>';
+    const jsub = m.joker_gratis ? 'nu gratis, daarna −1' : '<span class="rood">kost 1 punt</span>';
     midden = vMissieKaart(m);
     knoppen = `<div class="acties3"><button class="act goud" data-a="voltooid">Geflikt!</button>
       <div class="acties3-rij"><button class="act kan" data-a="kan-niet"><span class="a1">Kan niet</span></button>
@@ -1118,7 +1118,7 @@ function vSheet() {
   } else if (sh.type === 'joker') {
     const gratis = !!S.missie?.joker_gratis;
     inner = `<div class="jk-kop"><h2>Andere opdracht?</h2><span class="prijs-stempel ${gratis ? 'gratis' : 'kost'}">${gratis ? 'GRATIS' : '−1'}</span></div>
-      <p>${gratis ? 'Deze wissel is gratis. Daarna kost elke wissel 1 punt.' : 'Je gratis wissel heb je al gebruikt. Deze kost 1 punt.'}</p>
+      <p>${gratis ? 'Deze wissel is gratis. Nog een keer wisselen kost 1 punt per keer.' : 'Voor deze opdracht heb je al gratis gewisseld. Deze wissel kost 1 punt. Na Geflikt! of een betrapping is de eerste wissel weer gratis.'}</p>
       <p class="klein-grijs">Je huidige opdracht verdwijnt en kan daarna niet meer betrapt worden. Je klok begint opnieuw. In de laatste 10 minuten kan dit niet meer.</p>
       <div class="twee een-twee"><button class="btn klein" data-a="sheet-dicht">Houden</button><button class="btn goud" data-a="joker-ok">${gratis ? 'Ja, wissel gratis' : 'Ja, voor 1 punt'}</button></div>`;
   } else if (sh.type === 'kan-niet') {

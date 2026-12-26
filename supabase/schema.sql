@@ -381,6 +381,8 @@ returns void language sql security definer set search_path = public as $$
   select t.speler_id, t.sessie_id, t.missie_id, t.tekst_enc, t.toegewezen_op, now(), t.getuigen,
          p_punten, p_punten, p_uitkomst, p_uitkomst, p_reden, p_besch
     from public.toewijzingen t where t.speler_id = p_speler;
+  -- Deze opdracht is klaar: bij de volgende is de eerste wissel weer gratis
+  update public.toewijzingen set joker_gebruikt = false where speler_id = p_speler;
 $$;
 -- Na Geflikt! of Kan niet: meteen een nieuwe opdracht, behalve in de laatste 10 minuten (W18, W19)
 create or replace function geheim.volgende(p_speler uuid) returns void
@@ -865,12 +867,13 @@ begin
                        from public.beschuldigingen b join public.spelers e on e.id = b.eerste_beschuldiger_id where b.id = l.beschuldiging_id) end,
     'totaal', geheim.totaal(v.id),
     'geflikt', (select count(*) from public.afgeronde_opdrachten a where a.speler_id = v.id and a.uitkomst = 'geflikt'),
-    'joker_gratis', t.gratis_wissel or t.joker_extra or v.jokers_gebruikt = 0,
+    'joker_gratis', t.gratis_wissel or t.joker_extra or not t.joker_gebruikt,
     'jokers_gebruikt', v.jokers_gebruikt
   );
 end $$;
 
--- W21: joker 1x gratis per avond, daarna -1; niet in de laatste 10 minuten en niet tijdens een betrapping tegen jou
+-- W21, aangepast 26 dec: bij elke nieuwe opdracht is de eerste wissel gratis, daarna -1 per wissel.
+-- Een opdracht die je door wisselen kreeg telt niet als nieuwe opdracht. Niet in de laatste 10 minuten en niet tijdens een betrapping tegen jou
 create or replace function public.gebruik_joker(p_sessie uuid)
 returns void language plpgsql security definer set search_path = public as $$
 declare v public.spelers; t public.toewijzingen; s public.sessies;
@@ -887,8 +890,9 @@ begin
   elsif t.joker_extra then
     update public.toewijzingen set joker_extra = false where speler_id = v.id;
   else
-    update public.spelers set punten_joker = punten_joker - case when jokers_gebruikt = 0 then 0 else 1 end,
+    update public.spelers set punten_joker = punten_joker - case when t.joker_gebruikt then 1 else 0 end,
                               jokers_gebruikt = jokers_gebruikt + 1 where id = v.id;
+    update public.toewijzingen set joker_gebruikt = true where speler_id = v.id;
   end if;
   perform geheim.wijs_toe(v.id);
 end $$;

@@ -347,6 +347,29 @@ class Opdrachten(Basis):
         for f, a in (("gebruik_joker", {}), ("markeer_voltooid", {}), ("kan_niet", {"p_reden": "kan_niet"})):
             self.fout("eerst_reageren", t, "Anna", f, **a)
 
+    def test_gratis_wissel_bij_elke_nieuwe_opdracht(self):
+        t = Tafel()
+        gratis = lambda n: t.missie(n)["joker_gratis"]
+        wissels = lambda n: int(t.veld(f"punten_joker from spelers where id = '{t.id[n]}'"))
+        def twee_wissels(n, verwacht):
+            self.assertTrue(gratis(n))
+            t(n, "gebruik_joker")
+            self.assertFalse(gratis(n))   # door wisselen gekregen: geen nieuwe gratis wissel
+            t(n, "gebruik_joker")
+            self.assertEqual(wissels(n), verwacht)
+        twee_wissels("Anna", -1)
+        t("Anna", "markeer_voltooid")
+        twee_wissels("Anna", -2)
+        t("Anna", "kan_niet", p_reden="ontbreekt")
+        twee_wissels("Anna", -3)
+        # na betrapt en de minuut wachten
+        b = t.betrap("Bert", "Anna")
+        rpc(t.uid["Anna"], "reageer", p_beschuldiging=b, p_toegeven=True)
+        psql(f"update toewijzingen set wacht_tot = now() - interval '1 second' where speler_id = '{t.id['Anna']}'")
+        self.assertEqual(t.missie("Anna")["status"], "actief")
+        twee_wissels("Anna", -4)
+        self.assertEqual(wissels("Bert"), 0)
+
     def test_laatste_tien_minuten(self):
         t = Tafel()
         t.klok(36)
