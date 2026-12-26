@@ -166,10 +166,15 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   assert.match(await H.locator('.topkaart').innerText(), /Anna[\s\S]*11 punten/);
   stap('onthulling, rechtzetten en eindstand');
 
+  // Berts telefoon ligt op slot en mist de lobby; hij moet daarna toch gewoon de uitleg krijgen
+  let wakker; const slot = new Promise((ok) => { wakker = ok; });
+  await B.route('**/select', (r) => slot.then(() => r.continue()));
   await tik(H, 'nieuwe-ronde');
   await H.locator('[data-a="start"]:not([disabled])').click();
   await uitleg(A);
   await zie(A, 'Even wachten op de rest');
+  wakker(); await uitleg(B);
+  await zie(A, '2 van 4 gereed');
   stap('nog een ronde');
 
   // Spelregels, menu en de teksten die gelijk moeten zijn aan het ontwerp
@@ -178,9 +183,10 @@ async function sql(q) { const r = await psql(q); if (r.error) throw new Error(r.
   if (PLAATJES) await A.screenshot({ path: path.join(PLAATJES, 'spelregels.png'), fullPage: true });
   stap('menu en spelregels');
 
+  const gezien = [...fouten];   // vóór het afsluiten: daarna worden lopende verzoeken afgebroken
   await browser.close(); server.close();
   // Een telefoon die nog de eindstand ophaalt terwijl de host al een nieuwe ronde begint, krijgt 'nog_geheim' en ververst daarna vanzelf.
-  assert.deepEqual(fouten.filter((f) => !f.includes('nog_geheim')), [], 'fouten in de console');
+  assert.deepEqual(gezien.filter((f) => !f.includes('nog_geheim')), [], 'fouten in de console');
   console.log('Hele avond gespeeld zonder fouten.');
 })().catch(async (e) => {
   console.error('MISLUKT:', e.message.split('\n').slice(0, 3).join('\n'));
