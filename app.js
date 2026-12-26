@@ -9,7 +9,7 @@ const $app = document.getElementById('app');
 
 let sb = null, uid = null, kanaal = null, pingTimer = null, tikTimer = null, laadTimer = null, leesTimer = null;
 
-const APPVERSIE = 'v26';  // gelijk houden met VERSIE in sw.js
+const APPVERSIE = 'v27';  // gelijk houden met VERSIE in sw.js
 const S = {
   view: 'laden', terug: 'home', fout: null, bezig: false,
   form: { naam: '', hostNaam: '', eetstijl: 'gewoon', thema: 'kerst', moeilijkheid: 'gemengd', context: ['eten', 'drinken', 'gastheer', 'versiering'], soorten: ['praten', 'sturen', 'doen'], punten: true, code: '', spelerNaam: '', geslacht: null, avatar: null, test: { aantal: 3, begin: 'lobby', uitleg: true } },
@@ -1505,7 +1505,12 @@ async function eigenBuffer(ctx) {
   const buf = await new Promise((ok, nee) => { const p = ctx.decodeAudioData(bin.buffer, ok, nee); p?.catch?.(nee); });
   const x = buf.getChannelData(0); let piek = 0; for (let i = 0; i < x.length; i++) piek = Math.max(piek, Math.abs(x[i]));
   let start = 0; const drempel = piek * 0.12; while (start < x.length && Math.abs(x[start]) < drempel) start++;
-  EIGEN_BUF = { d, buf, start: Math.max(0, start / buf.sampleRate - 0.02), gain: piek > 0 ? Math.min(1.5, 0.7 / piek) : 1 };
+  // Even luid als de standaardzoemers: gelijktrekken op gemiddelde luidheid (RMS van het hoorbare deel, doel −11 dBFS)
+  // met een zachte begrenzer (tanh) zodat de pieken niet kraken. Werkt ook voor eerder opgenomen geluiden.
+  let som = 0, n = 0; for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > piek * 0.05) { som += x[i] * x[i]; n++; }
+  const rms = n ? Math.sqrt(som / n) : 0, g = rms > 0 ? Math.min(40, 0.28 / rms) : 1;
+  for (let c = 0; c < buf.numberOfChannels; c++) { const y = buf.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] = 0.97 * Math.tanh(y[i] * g); }
+  EIGEN_BUF = { d, buf, start: Math.max(0, start / buf.sampleRate - 0.02), gain: 1 };
   return EIGEN_BUF;
 }
 function speelEigen(ctx) {
